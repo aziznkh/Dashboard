@@ -1,0 +1,30 @@
+{
+  // Home Dashboard: a PIN-gated, multi-tenant wall dashboard over the Organizer and Family Meals APIs.
+  // Secrets (never in this file): ADMIN_PASSWORD, SESSION_SECRET, MASTER_KEY, BOOTSTRAP_TOKEN.
+  // See README.md → "Deploying".
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "home-dashboard",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-08-08",
+  // Both upstream APIs are Workers on this same account; without this flag a Worker-to-Worker
+  // fetch over a public URL is refused (error 1042).
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  "workers_dev": true,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "STORE", "class_name": "Store" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "vars": {
+    // The tenant shown at "/" for a device that hasn't signed in anywhere yet.
+    "DEFAULT_TENANT": "home",
+    "ORGANIZER_BASE": "https://organizer.otp1.app",
+    "MEALS_BASE": "https://meal-planner-api.aziz-web-managment-account.workers.dev"
+  },
+  "observability": { "enabled": true }
+}

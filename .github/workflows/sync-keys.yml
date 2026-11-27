@@ -1,0 +1,44 @@
+# Sends this repository's API keys (environment "api") to the default tenant of the deployed
+# dashboard, where they are stored encrypted. Run it again whenever a key is rotated.
+# Logs show only the HTTP status and which sources are connected, never a key.
+name: Sync API keys to the dashboard
+
+on:
+  workflow_dispatch:
+    inputs:
+      tenant:
+        description: Tenant address to receive the keys
+        default: home
+        required: true
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    environment: api
+    steps:
+      - name: Send keys
+        env:
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          BOOTSTRAP_TOKEN: ${{ secrets.BOOTSTRAP_TOKEN }}
+          ORGANIZER_API_KEY: ${{ secrets.ORGANIZER_API_KEY }}
+          MEALS_API_KEY: ${{ secrets.MEALS_API_KEY }}
+          TENANT: ${{ inputs.tenant }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DASHBOARD_URL:-}" ] || [ -z "${BOOTSTRAP_TOKEN:-}" ]; then
+            echo "::error::Set the DASHBOARD_URL variable and BOOTSTRAP_TOKEN secret on the api environment."
+            exit 1
+          fi
+          # Build the JSON in node so key characters never meet the shell.
+          node -e '
+            const keys = {};
+            if (process.env.ORGANIZER_API_KEY) keys.organizer = process.env.ORGANIZER_API_KEY.trim();
+            if (process.env.MEALS_API_KEY) keys.meals = process.env.MEALS_API_KEY.trim();
+            require("fs").writeFileSync("body.json", JSON.stringify({ tenant: process.env.TENANT, keys }));
+          '
+          status=$(curl -sS -o out.json -w '%{http_code}' -X POST "$DASHBOARD_URL/api/admin/bootstrap" \
+            -H "authorization: Bearer $BOOTSTRAP_TOKEN" -H 'content-type: application/json' --data @body.json)
+          rm -f body.json
+          echo "HTTP $status"
+          node -e 'const o = JSON.parse(require("fs").readFileSync("out.json", "utf8")); console.log(o.connected ? "Connected: " + o.connected.join(", ") : "Error: " + (o.error && o.error.message));'
+          [ "$status" = "200" ]

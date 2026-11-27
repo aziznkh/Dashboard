@@ -1,1 +1,98 @@
 # Dashboard
+
+A wall dashboard for a smart TV or tablet over two read-only APIs, the **Organizer** (money, bills,
+messages) and **Family Meals** (meals, shopping, pantry, votes, scores). Open it once with a PIN,
+and it keeps showing and refreshing what you put on it.
+
+- **PIN only on screens.** A TV or tablet enters the PIN once and stays signed in. Changing the PIN
+  signs every screen out.
+- **Pick what you see.** Add widgets from a catalog of 24 (each API endpoint, a clock, a single
+  value from any field, raw data), size them, order them, and choose which figures a widget shows.
+- **Each widget is controlled separately.** Every widget has its own refresh interval
+  (15 s – 1 h, or manual), plus refresh-now and pause/resume buttons and a countdown line. It
+  marks itself amber when its data is stale and shows its last good data, dimmed, if a refresh
+  fails.
+- **Multi-tenant.** Every family gets its own dashboard at `/t/<address>` with its own keys, PIN,
+  manager code and boards. The tenant at `/` is the default one, `home`.
+- **Several boards per tenant**, for example one for the kitchen TV and one for the hall tablet.
+  Each screen remembers which board it shows; `?board=<id>` picks one.
+
+## Who can do what
+
+| Role | How | Can |
+|---|---|---|
+| Screen | Tenant PIN (4–8 digits) | View that tenant's boards. Refresh or pause widgets on that screen. |
+| Manager | Tenant manager code (8+ characters) | Edit boards; change the tenant's API keys, PIN, manager code and name. Unlocks for 12 hours on one device. |
+| Administrator | `ADMIN_PASSWORD` at `/admin` | Create, disable or delete tenants. Reset PINs or manager codes, sign screens out, clear lock-outs, open or close sign-up. |
+| CI | `BOOTSTRAP_TOKEN` | Set a tenant's API keys (how this repo's secrets reach the `home` tenant). |
+
+## Security
+
+- API keys are stored encrypted (AES-256-GCM, `MASTER_KEY`). They are only ever sent to their own
+  API and never reach a browser.
+- PINs and manager codes are stored as PBKDF2 hashes.
+- Sessions are HMAC-signed, HttpOnly, Secure, SameSite cookies.
+- Wrong PINs lock out: 5 tries per device locks that device for 15 minutes, and 30 tries per hour
+  locks the tenant for an hour. The manager code and admin password have similar limits.
+- State-changing requests must come from the site's own origin.
+- A strict Content-Security-Policy is set, and all data is inserted as text.
+- Only listed endpoints and parameters are passed upstream. One-time passcodes are never shown,
+  and the Organizer email is removed.
+
+## Layout
+
+```
+src/worker.js     routes, sessions, roles, data proxy
+src/store.js      Durable Object (SQLite): tenants, boards, lock-outs, settings
+src/sources.js    the two APIs: allowed endpoints/params, sanitising
+src/crypto.js     PBKDF2, HMAC, AES-GCM helpers
+src/mock.js       made-up data for local development (MOCK=1)
+public/           the app (plain JS modules, no build step)
+docs/             the two APIs as the dashboard uses them
+```
+
+## Run locally
+
+```bash
+cp .dev.vars.example .dev.vars   # fill MASTER_KEY; MOCK=1 serves made-up data
+npm install
+npm run dev                      # http://127.0.0.1:8787
+```
+
+## Deploying
+
+```bash
+npx wrangler deploy
+# once: the Worker's secrets
+npx wrangler secret put ADMIN_PASSWORD
+npx wrangler secret put SESSION_SECRET     # any long random string
+npx wrangler secret put MASTER_KEY         # 32 random bytes, base64
+npx wrangler secret put BOOTSTRAP_TOKEN    # same value as the GitHub secret below
+```
+
+Then:
+
+1. Open `/admin`, sign in, and create the tenant `home`. Note the PIN and manager code it shows.
+2. On the repository's `api` environment, set:
+   - the `BOOTSTRAP_TOKEN` secret;
+   - the `DASHBOARD_URL` variable (the Worker URL).
+3. Run **Actions → Sync API keys to the dashboard**. It sends `ORGANIZER_API_KEY` and
+   `MEALS_API_KEY` to `home`. Run it again whenever a key is rotated.
+
+For deploy-on-push, also add a `CLOUDFLARE_API_TOKEN` secret and a `CLOUDFLARE_ACCOUNT_ID`
+variable to the `api` environment. Without them, `deploy.yml` skips.
+
+Changing `MASTER_KEY` makes the stored API keys unreadable; sync or re-enter them afterwards.
+Changing `SESSION_SECRET` signs every screen out.
+
+## On a TV or tablet
+
+Open the URL, enter the PIN, and press **F** (or the full-screen button). Screens are built to
+run unattended:
+- the pointer and controls hide after 8 seconds without input;
+- the screen is kept awake where the browser allows;
+- refreshing pauses while the tab is hidden;
+- after a network drop, everything refreshes;
+- the page reloads once a night at about 04:00.
+
+**R** refreshes every widget. On a tablet, "Add to Home Screen" opens the dashboard full-screen.

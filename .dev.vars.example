@@ -1,0 +1,8 @@
+# Copy to .dev.vars for `npm run dev`. Never commit .dev.vars.
+ADMIN_PASSWORD=change-me-admin
+SESSION_SECRET=any-long-random-string
+# 32 random bytes, base64: node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+MASTER_KEY=
+BOOTSTRAP_TOKEN=any-long-random-string
+# 1 = answer every data call with made-up data, no API keys needed.
+MOCK=1

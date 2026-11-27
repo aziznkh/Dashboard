@@ -1,0 +1,744 @@
+// The widget catalog: what can be put on a board, where its data comes from, which settings it
+// takes and how it draws. Every widget reads one endpoint through /api/data/<source>/<endpoint>.
+
+import { h, icon, num, money, compact, ago, shortTime, dayLabel, pick, parseTime } from "./core.js";
+
+const PERIODS = [
+  { value: "today", label: "Today" },
+  { value: "week", label: "This week" },
+  { value: "month", label: "This month" },
+  { value: "last_month", label: "Last month" },
+  { value: "year", label: "This year" },
+  { value: "all", label: "All time" },
+];
+const PERIOD_PARAM = { name: "period", label: "Period", type: "select", options: PERIODS, default: "month" };
+const LIMIT = (def, max) => ({ name: "limit", label: "How many", type: "number", min: 1, max: max || 50, default: def });
+const WEEKDAYS_AR = ["السبت", "الأحد", "الاثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة"];
+
+// --- drawing helpers --------------------------------------------------------------------------
+
+const auto = (text, cls) => h("span", { class: cls || "", dir: "auto", text: text === null || text === undefined ? "" : String(text) });
+
+function empty(text) {
+  return h("div", { class: "empty" }, text || "Nothing to show.");
+}
+
+function tiles(items) {
+  return h(
+    "div",
+    { class: "tiles" },
+    items.map((t) =>
+      h(
+        "div",
+        { class: "tile" + (t.tone ? " tone-" + t.tone : "") },
+        h("div", { class: "tile-label", text: t.label }),
+        h("div", { class: "tile-value" }, t.icon ? icon(t.icon, "tile-icon") : null, auto(t.value)),
+        t.sub ? h("div", { class: "tile-sub" }, auto(t.sub)) : null
+      )
+    )
+  );
+}
+
+function row(main, sub, right, opts) {
+  opts = opts || {};
+  return h(
+    "li",
+    { class: "row" + (opts.cls ? " " + opts.cls : "") },
+    opts.lead || null,
+    h("div", { class: "row-main" }, h("div", { class: "row-title" }, auto(main)), sub ? h("div", { class: "row-sub" }, auto(sub)) : null),
+    right !== undefined && right !== null ? h("div", { class: "row-right" + (opts.rightCls ? " " + opts.rightCls : "") }, right instanceof Node ? right : auto(right)) : null
+  );
+}
+
+const list = (rows) => h("ul", { class: "rows" }, rows);
+
+/** Horizontal bar list: one series, value printed at the tip. */
+function bars(items, fmt, opts) {
+  opts = opts || {};
+  const max = Math.max.apply(null, items.map((i) => Number(i.value) || 0).concat([0])) || 1;
+  return h(
+    "div",
+    { class: "bars" + (opts.cls ? " " + opts.cls : "") },
+    items.map((i) => {
+      const pct = Math.max(0, (Number(i.value) || 0) / max) * 100;
+      return h(
+        "div",
+        { class: "bar-row" + (i.highlight ? " highlight" : ""), title: i.label + ": " + fmt(i.value), tabindex: "0" },
+        h("div", { class: "bar-label" }, auto(i.label)),
+        h("div", { class: "bar-track" }, h("div", { class: "bar-fill", style: { width: pct.toFixed(1) + "%" } })),
+        h("div", { class: "bar-value", text: fmt(i.value) })
+      );
+    })
+  );
+}
+
+function meter(share, tone) {
+  const pct = Math.max(0, Math.min(1, Number(share) || 0)) * 100;
+  return h("div", { class: "meter" + (tone ? " tone-" + tone : ""), role: "meter", "aria-valuenow": Math.round(pct), "aria-valuemin": 0, "aria-valuemax": 100 }, h("div", { class: "meter-fill", style: { width: pct.toFixed(1) + "%" } }));
+}
+
+/** Status pill: icon + label, never colour alone. */
+function badge(label, tone, iconName) {
+  return h("span", { class: "badge tone-" + (tone || "neutral") }, iconName ? icon(iconName) : null, label);
+}
+
+function dirAmount(direction, value, currency) {
+  const out = direction === "out";
+  return h("span", { class: "amount " + (out ? "out" : "in") }, icon(out ? "arrowOut" : "arrowIn"), (out ? "−" : "+") + money(value, currency));
+}
+
+function picked(cfg, def) {
+  const f = cfg.fields;
+  return Array.isArray(f) && f.length ? f : def.fields.filter((x) => x.default !== false).map((x) => x.key);
+}
+
+// --- the catalog ----------------------------------------------------------------------------
+
+export const CATALOG = {
+  // ---------------------------------------------------------------- local
+  clock: {
+    group: "General",
+    title: "Clock",
+    description: "Time and date, Gregorian and Hijri. Needs no connection.",
+    local: true,
+    size: [1, 1],
+    refresh: 0,
+    params: [{ name: "seconds", label: "Show seconds", type: "select", options: [{ value: "no", label: "No" }, { value: "yes", label: "Yes" }], default: "no" }],
+    render(el, _data, cfg) {
+      const time = h("div", { class: "clock-time" });
+      const date = h("div", { class: "clock-date" });
+      const hijri = h("div", { class: "clock-hijri", dir: "auto" });
+      const tick = () => {
+        const d = new Date();
+        time.textContent = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: cfg.params.seconds === "yes" ? "2-digit" : undefined });
+        date.textContent = d.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+        try {
+          hijri.textContent = d.toLocaleDateString("ar-SA-u-ca-islamic-umalqura", { day: "numeric", month: "long", year: "numeric" });
+        } catch (e) {
+          hijri.textContent = "";
+        }
+      };
+      tick();
+      const timer = setInterval(tick, 1000);
+      el.appendChild(h("div", { class: "clock" }, time, date, hijri));
+      return () => clearInterval(timer);
+    },
+  },
+
+  // ---------------------------------------------------------------- organizer
+  "org.summary": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "summary",
+    title: "Money this period",
+    description: "Money in, out, net, cash in personal accounts and what needs you. Pick the figures you want.",
+    size: [4, 1],
+    refresh: 300,
+    params: [PERIOD_PARAM],
+    fields: [
+      { key: "money_in", label: "Money in" },
+      { key: "money_out", label: "Money out" },
+      { key: "net", label: "Net" },
+      { key: "cash_in_personal_accounts", label: "Cash in personal accounts" },
+      { key: "between_your_accounts", label: "Moved between your accounts", default: false },
+      { key: "needs_you", label: "Needs you" },
+      { key: "due_next_14_days", label: "Due in the next 14 days", default: false },
+    ],
+    render(el, res, cfg, def) {
+      const d = res.data || {};
+      const c = d.currency || "SAR";
+      const all = {
+        money_in: { label: "Money in", value: money(d.money_in, c), icon: "arrowIn" },
+        money_out: { label: "Money out", value: money(d.money_out, c), icon: "arrowOut" },
+        net: { label: "Net", value: (d.net > 0 ? "+" : "") + money(d.net, c), tone: d.net < 0 ? "critical" : "good" },
+        cash_in_personal_accounts: { label: "Cash in personal accounts", value: money(d.cash_in_personal_accounts, c) },
+        between_your_accounts: { label: "Between your accounts", value: money(d.between_your_accounts, c) },
+        needs_you: { label: "Needs you", value: num(d.needs_you), tone: d.needs_you > 0 ? "warning" : null, icon: d.needs_you > 0 ? "alert" : null },
+        due_next_14_days: { label: "Due in 14 days", value: num(d.due_next_14_days) },
+      };
+      el.appendChild(tiles(picked(cfg, def).filter((k) => all[k]).map((k) => all[k])));
+      if (d.period) el.appendChild(h("div", { class: "foot-note", text: d.period.from + " → " + d.period.to }));
+    },
+  },
+  "org.banks": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "banks",
+    title: "Banks & balances",
+    description: "Each bank and investment platform with your money there and its accounts.",
+    size: [2, 2],
+    refresh: 600,
+    params: [{ name: "accounts", label: "Show accounts", type: "select", options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }], default: "yes" }],
+    render(el, res, cfg) {
+      const banks = res.data || [];
+      if (!banks.length) return el.appendChild(empty("No banks yet."));
+      el.appendChild(
+        h(
+          "div",
+          { class: "groups" },
+          banks.map((b) =>
+            h(
+              "section",
+              { class: "group" },
+              h("div", { class: "group-head" }, auto(b.name, "group-title"), h("span", { class: "group-total", text: b.your_money === null ? "—" : money(b.your_money, b.currency) })),
+              cfg.params.accounts !== "no" && b.accounts && b.accounts.length
+                ? list(
+                    b.accounts.map((a) =>
+                      row(
+                        a.name,
+                        a.is_credit_card ? "Card" + (a.left_to_pay_on_statement ? " · " + money(a.left_to_pay_on_statement, a.currency) + " to pay" : "") : (a.numbers && a.numbers[0] ? "•• " + a.numbers[0].last_digits : a.type),
+                        a.balance === null ? "—" : money(a.balance, a.currency),
+                        { rightCls: "num" }
+                      )
+                    )
+                  )
+                : null
+            )
+          )
+        )
+      );
+    },
+  },
+  "org.accounts": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "accounts",
+    title: "Accounts",
+    description: "Every account and card with its balance.",
+    size: [2, 2],
+    refresh: 600,
+    params: [{ name: "cards", label: "Include credit cards", type: "select", options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }], default: "yes" }],
+    render(el, res, cfg) {
+      let rows = res.data || [];
+      if (cfg.params.cards === "no") rows = rows.filter((a) => !a.is_credit_card);
+      if (!rows.length) return el.appendChild(empty("No accounts."));
+      el.appendChild(list(rows.map((a) => row(a.name, (a.bank ? a.bank.name : "") + (a.is_credit_card ? " · card" : ""), a.balance === null ? "—" : money(a.balance, a.currency), { rightCls: "num" }))));
+    },
+  },
+  "org.transactions": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "transactions",
+    title: "Latest transactions",
+    description: "Money movements, newest first.",
+    size: [2, 2],
+    refresh: 120,
+    params: [PERIOD_PARAM, { name: "direction", label: "Direction", type: "select", options: [{ value: "", label: "In and out" }, { value: "out", label: "Money out" }, { value: "in", label: "Money in" }], default: "" }, LIMIT(8, 50)],
+    render(el, res) {
+      const rows = res.data || [];
+      if (!rows.length) return el.appendChild(empty("No transactions in this period."));
+      el.appendChild(
+        list(
+          rows.map((t) =>
+            row(t.description || "—", [shortTime(t.at), t.category ? t.category.name : null, t.account ? t.account.name : null].filter(Boolean).join(" · "), dirAmount(t.direction, t.amount, t.currency), { cls: t.counted === false ? "muted" : "" })
+          )
+        )
+      );
+    },
+  },
+  "org.spending": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "spending",
+    title: "Spending by category",
+    description: "Money out by category for a period, largest first.",
+    size: [2, 2],
+    refresh: 600,
+    params: [PERIOD_PARAM, { name: "top", label: "Categories shown", type: "number", min: 3, max: 20, default: 7, local: true }],
+    render(el, res, cfg) {
+      const groups = (res.data || []).slice().sort((a, b) => b.total - a.total);
+      if (!groups.length) return el.appendChild(empty("No spending in this period."));
+      const top = Number(cfg.params.top) || 7;
+      const shown = groups.slice(0, top).map((g) => ({ label: g.name || g.category, value: g.total }));
+      const rest = groups.slice(top).reduce((s, g) => s + (Number(g.total) || 0), 0);
+      if (rest > 0) shown.push({ label: "Other", value: rest });
+      const meta = res.meta || {};
+      el.appendChild(h("div", { class: "hero-line" }, h("span", { class: "hero-num", text: money(meta.total, meta.currency) }), h("span", { class: "hero-cap", text: "spent" })));
+      el.appendChild(bars(shown, (v) => money(v, meta.currency, { compact: true })));
+    },
+  },
+  "org.loans": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "loans",
+    title: "Loans",
+    description: "What's left on each loan, how much is paid off and the next payment.",
+    size: [2, 1],
+    refresh: 3600,
+    render(el, res) {
+      const loans = (res.data || []).filter((l) => l.status !== "closed");
+      if (!loans.length) return el.appendChild(empty("No open loans."));
+      el.appendChild(
+        h(
+          "div",
+          { class: "loans" },
+          loans.map((l) => {
+            const next = l.next_payment_expected ? dayLabel(l.next_payment_expected) : null;
+            return h(
+              "div",
+              { class: "loan" },
+              h("div", { class: "loan-head" }, auto(l.name, "loan-name"), h("span", { class: "num", text: money(l.left_to_pay, l.currency) + " left" })),
+              meter(l.paid_off_share, "good"),
+              h(
+                "div",
+                { class: "loan-foot" },
+                h("span", { text: l.paid_off_share === null ? "" : Math.round(l.paid_off_share * 100) + "% paid" }),
+                next ? (l.next_payment_late ? badge("Payment late · " + money(l.usual_payment, l.currency), "critical", "alert") : h("span", { text: "Next " + money(l.usual_payment, l.currency) + " · " + next.date })) : null
+              )
+            );
+          })
+        )
+      );
+    },
+  },
+  "org.investments": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "investments",
+    title: "Investments",
+    description: "Each investment wallet: cash, money put in and returns this period.",
+    size: [2, 1],
+    refresh: 3600,
+    params: [PERIOD_PARAM],
+    render(el, res) {
+      const w = res.data || [];
+      if (!w.length) return el.appendChild(empty("No investment wallets."));
+      el.appendChild(list(w.map((x) => row(x.name, [x.platform, x.in_period && x.in_period.returns ? "returns " + money(x.in_period.returns, x.currency) : null].filter(Boolean).join(" · "), money(x.cash, x.currency), { rightCls: "num" }))));
+    },
+  },
+  "org.needs": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "needs",
+    title: "Needs attention",
+    description: "Overdue items, deadlines, cards to pay and messages waiting for you.",
+    size: [2, 2],
+    refresh: 300,
+    params: [Object.assign(LIMIT(8, 30), { local: true })],
+    render(el, res, cfg) {
+      const items = (res.data || []).slice(0, Number(cfg.params.limit) || 8);
+      if (!items.length) return el.appendChild(h("div", { class: "empty good" }, icon("check"), " All clear."));
+      const tone = { overdue: ["Overdue", "critical", "alert"], deadline: ["Deadline", "warning", "clock"], credit_card_to_pay: ["Card to pay", "serious", "alert"], message: ["Message", "neutral", null] };
+      el.appendChild(
+        list(
+          items.map((n) => {
+            const t = tone[n.type] || tone.message;
+            const title = n.type === "credit_card_to_pay" ? (n.account ? n.account.name : "Credit card") + " · " + money(n.left_to_pay) : n.task || n.text || n.sender;
+            const sub = n.deadline ? dayLabel(n.deadline).date + " · " + dayLabel(n.deadline).rel : n.sender || "";
+            return row(title, sub, badge(t[0], t[1], t[2]));
+          })
+        )
+      );
+    },
+  },
+  "org.upcoming": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "upcoming",
+    title: "Coming up",
+    description: "Deadlines and loan payments in the next days.",
+    size: [2, 2],
+    refresh: 1800,
+    params: [{ name: "days", label: "Days ahead", type: "number", min: 1, max: 366, default: 30 }],
+    render(el, res) {
+      const items = res.data || [];
+      if (!items.length) return el.appendChild(empty("Nothing due."));
+      el.appendChild(
+        list(
+          items.map((i) => {
+            const d = dayLabel(i.date);
+            return row(i.type === "loan_payment" ? (i.loan ? i.loan.name : "Loan") + " payment" : i.task || i.sender || "Deadline", d.date + " · " + d.rel, i.amount ? money(i.amount) : "", {
+              lead: h("div", { class: "date-chip" + (d.days <= 3 ? " soon" : "") }, h("b", { text: String(new Date(parseTime(i.date)).getDate()) }), h("small", { text: new Date(parseTime(i.date)).toLocaleDateString([], { month: "short" }) })),
+              rightCls: "num",
+            });
+          })
+        )
+      );
+    },
+  },
+  "org.messages": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "messages",
+    title: "Messages",
+    description: "Your sorted SMS (passcodes are never shown on the dashboard).",
+    size: [2, 2],
+    refresh: 300,
+    params: [{ name: "kind", label: "Kind", type: "select", options: [{ value: "", label: "All" }, { value: "needs_action", label: "Needs action" }, { value: "information", label: "Information" }, { value: "advert", label: "Adverts" }], default: "needs_action" }, LIMIT(8, 50)],
+    render(el, res) {
+      const items = res.data || [];
+      if (!items.length) return el.appendChild(empty("No messages."));
+      el.appendChild(list(items.map((m) => row(m.text || m.task || "", [m.sender, ago(m.at), m.category_name].filter(Boolean).join(" · "), m.deadline ? badge(dayLabel(m.deadline).rel, "warning", "clock") : null, { cls: "wrap" }))));
+    },
+  },
+  "org.feed": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "feed",
+    title: "Live feed",
+    description: "The newest events as they arrive: transactions, bills, alerts.",
+    size: [2, 2],
+    refresh: 60,
+    params: [LIMIT(10, 50)],
+    render(el, res) {
+      const items = (res.data || []).slice().reverse();
+      if (!items.length) return el.appendChild(empty("No events yet."));
+      const label = { transaction: "Payment", passcode: "Passcode", declined: "Declined", security: "Security", bill: "Bill", deadline: "Deadline", advert: "Advert", needs_action: "Action", information: "Info" };
+      el.appendChild(
+        list(
+          items.map((e) =>
+            row(
+              e.place || (e.type === "passcode" ? "Passcode received" : e.text) || e.sender,
+              [label[e.type] || e.type, e.sender, ago(e.at)].filter(Boolean).join(" · "),
+              e.amount ? dirAmount(e.amount.direction, e.amount.value, e.amount.currency) : null
+            )
+          )
+        )
+      );
+    },
+  },
+  "org.me": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "me",
+    title: "Organizer key",
+    description: "Which key the dashboard uses, its scopes and when it expires.",
+    size: [1, 1],
+    refresh: 3600,
+    render(el, res) {
+      const d = res.data || {};
+      const k = d.key || {};
+      el.appendChild(tiles([{ label: "Key", value: k.name || "—", sub: (k.scopes || []).join(", ") + " · " + (k.expires_at ? "expires " + k.expires_at.slice(0, 10) : "never expires") }]));
+    },
+  },
+
+  // ---------------------------------------------------------------- family meals
+  "meals.summary": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "summary",
+    title: "Family at a glance",
+    description: "Today's meals, the vote, shopping, the pantry and this month's leader. Pick what to show.",
+    size: [4, 1],
+    refresh: 300,
+    fields: [
+      { key: "lunch", label: "Today's meals" },
+      { key: "voting", label: "Voting" },
+      { key: "shopping", label: "Shopping left" },
+      { key: "inventory", label: "Pantry" },
+      { key: "leader", label: "Points leader" },
+    ],
+    render(el, d, cfg, def) {
+      const meals = d.today && d.today.meals ? d.today.meals : [];
+      const all = {
+        lunch: { label: "Today" + (d.today && d.today.day ? " · " + d.today.day : ""), value: meals.length ? meals.map((m) => m.dish || "—").join(" · ") : "No meals planned" },
+        voting: { label: "Vote", value: d.voting ? (d.voting.status === "none" ? "No vote" : d.voting.voted + " of " + d.voting.members + " voted") : "—", sub: d.voting && d.voting.status !== "none" ? d.voting.status : null },
+        shopping: { label: "Shopping", value: d.shopping ? d.shopping.toBuy + " to buy" : "—", sub: d.shopping ? "of " + d.shopping.total : null },
+        inventory: { label: "Pantry", value: d.inventory ? d.inventory.inStock + " in stock" : "—", sub: d.inventory && d.inventory.outOfStock ? d.inventory.outOfStock + " run out" : null, tone: d.inventory && d.inventory.outOfStock ? "warning" : null },
+        leader: { label: "Leader this month", value: d.leader ? d.leader.member : "—", sub: d.leader ? d.leader.points + " points" : null },
+      };
+      if (d.family) el.appendChild(h("div", { class: "foot-note top" }, auto(d.family)));
+      el.appendChild(tiles(picked(cfg, def).filter((k) => all[k]).map((k) => all[k])));
+    },
+  },
+  "meals.today": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "today",
+    title: "Today's meals",
+    description: "Each meal today: the dish, who cooks, who's away, calories and rating.",
+    size: [2, 1],
+    refresh: 300,
+    params: [{ name: "day", label: "Day", type: "select", options: [{ value: "", label: "Today" }].concat(WEEKDAYS_AR.map((d) => ({ value: d, label: d }))), default: "" }],
+    render(el, d) {
+      const meals = d.meals || [];
+      if (!meals.length) return el.appendChild(empty("No meals planned."));
+      el.appendChild(
+        h(
+          "div",
+          { class: "meals" },
+          meals.map((m) =>
+            h(
+              "div",
+              { class: "meal", dir: "auto" },
+              h("div", { class: "meal-slot" }, auto(m.slot)),
+              h("div", { class: "meal-dish" }, auto(m.dish || (m.orderedOut ? "طلب من الخارج" : "—"))),
+              h(
+                "div",
+                { class: "meal-meta" },
+                m.cook ? badge(m.cook, m.cookStatus === "cooked" ? "good" : "neutral", m.cookStatus === "cooked" ? "check" : null) : null,
+                m.calories ? h("span", { text: m.calories + " kcal" }) : null,
+                m.rating ? h("span", { text: "★ " + m.rating.average.toFixed(1) + " (" + m.rating.count + ")" }) : null
+              ),
+              m.notAttending && m.notAttending.length ? h("div", { class: "meal-away" }, auto("غائب: " + m.notAttending.join("، "))) : null
+            )
+          )
+        )
+      );
+    },
+  },
+  "meals.week": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "week",
+    title: "This week's plan",
+    description: "The active week, day by day and meal by meal. Today is highlighted.",
+    size: [4, 2],
+    refresh: 1800,
+    render(el, d) {
+      const days = d.days || [];
+      if (!days.length) return el.appendChild(empty(d.note || "No weekly plan yet."));
+      const slots = days[0].meals.map((m) => m.slot);
+      const todayIdx = (new Date(Date.now() + 3 * 3600000).getUTCDay() + 1) % 7; // Saturday = 0
+      const todayName = WEEKDAYS_AR[todayIdx];
+      el.appendChild(
+        h(
+          "div",
+          { class: "table-wrap" },
+          h(
+            "table",
+            { class: "week", dir: "rtl" },
+            h("thead", null, h("tr", null, h("th", null, ""), slots.map((s) => h("th", null, auto(s))))),
+            h(
+              "tbody",
+              null,
+              days.map((day) =>
+                h(
+                  "tr",
+                  { class: day.day === todayName ? "today" : "" },
+                  h("th", null, auto(day.day)),
+                  day.meals.map((m) => h("td", null, auto(m.dish || "—", "dish"), m.cook ? h("small", null, auto(m.cook)) : null))
+                )
+              )
+            )
+          )
+        )
+      );
+    },
+  },
+  "meals.shopping": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "shopping",
+    title: "Shopping list",
+    description: "This week's list, grouped by category, with what's still to buy first.",
+    size: [1, 2],
+    refresh: 300,
+    params: [{ name: "bought", label: "Show bought items", type: "select", options: [{ value: "no", label: "No" }, { value: "yes", label: "Yes" }], default: "no" }],
+    render(el, d, cfg) {
+      let items = d.items || [];
+      const left = items.filter((i) => i.status === "pending").length;
+      if (cfg.params.bought !== "yes") items = items.filter((i) => i.status === "pending");
+      el.appendChild(h("div", { class: "hero-line" }, h("span", { class: "hero-num", text: String(left) }), h("span", { class: "hero-cap", text: "to buy" + (d.source === "shopping-trip" ? " · shopping now" : "") })));
+      if (!items.length) return el.appendChild(h("div", { class: "empty good" }, icon("check"), " Everything's bought."));
+      const groups = {};
+      items.forEach((i) => {
+        (groups[i.category || "أخرى"] = groups[i.category || "أخرى"] || []).push(i);
+      });
+      el.appendChild(
+        h(
+          "div",
+          { class: "groups", dir: "rtl" },
+          Object.keys(groups).map((g) =>
+            h("section", { class: "group" }, h("div", { class: "group-head" }, auto(g, "group-title")), list(groups[g].map((i) => row(i.name, null, i.amount, { cls: i.status === "pending" ? "" : "done" }))))
+          )
+        )
+      );
+    },
+  },
+  "meals.inventory": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "inventory",
+    title: "Pantry",
+    description: "What's run out, and what's in the house.",
+    size: [2, 2],
+    refresh: 900,
+    params: [{ name: "stock", label: "List items in stock", type: "select", options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }], default: "yes" }],
+    render(el, d, cfg) {
+      const inStock = d.inStock || [];
+      const out = d.outOfStock || [];
+      el.appendChild(tiles([{ label: "In stock", value: num(inStock.length) }, { label: "Run out", value: num(out.length), tone: out.length ? "warning" : null, icon: out.length ? "alert" : null }]));
+      if (out.length) el.appendChild(h("div", { class: "chips", dir: "rtl" }, out.map((n) => h("span", { class: "chip warn" }, auto(n)))));
+      if (cfg.params.stock !== "no" && inStock.length) el.appendChild(list(inStock.map((i) => row(i.name, i.category, num(i.quantity) + " " + (i.unit || ""), { rightCls: "num" }))));
+    },
+  },
+  "meals.voting": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "voting",
+    title: "Meal vote",
+    description: "Who has voted, and how each ballot is going.",
+    size: [2, 2],
+    refresh: 120,
+    render(el, d) {
+      if (!d.status || d.status === "none") return el.appendChild(empty("No vote right now."));
+      el.appendChild(h("div", { class: "hero-line" }, h("span", { class: "hero-num", text: d.voted + "/" + d.members }), h("span", { class: "hero-cap", text: "voted · " + d.status })));
+      el.appendChild(meter(d.members ? d.voted / d.members : 0));
+      (d.ballots || []).forEach((b) => {
+        el.appendChild(h("div", { class: "ballot-title" }, auto(b.meal), b.winner ? badge(b.winner, "good", "check") : null));
+        el.appendChild(bars((b.options || []).map((o) => ({ label: o.dish, value: o.votes, highlight: b.winner === o.dish })), (v) => String(v), { cls: "rtl" }));
+      });
+    },
+  },
+  "meals.scores": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "scores",
+    title: "Scoreboard",
+    description: "Points this month, cooks by rating and the top dishes. Pick the sections.",
+    size: [2, 2],
+    refresh: 1800,
+    params: [{ name: "month", label: "Month (YYYY-MM, empty = this month)", type: "text", default: "" }],
+    fields: [
+      { key: "points", label: "Points" },
+      { key: "cooks", label: "Cooks by rating" },
+      { key: "topDishes", label: "Top dishes", default: false },
+    ],
+    render(el, d, cfg, def) {
+      const show = picked(cfg, def);
+      if (show.indexOf("points") >= 0) {
+        el.appendChild(h("div", { class: "section-title", text: "Points · " + (d.month || "") }));
+        el.appendChild((d.points || []).length ? bars(d.points.map((p, i) => ({ label: p.member, value: p.points, highlight: i === 0 })), (v) => String(v), { cls: "rtl" }) : empty("No points yet."));
+      }
+      if (show.indexOf("cooks") >= 0 && (d.cooks || []).length) {
+        el.appendChild(h("div", { class: "section-title", text: "Cooks by rating" }));
+        el.appendChild(list(d.cooks.map((c) => row(c.cook, c.meals + " meals · " + c.ratings + " ratings", "★ " + Number(c.average).toFixed(1)))));
+      }
+      if (show.indexOf("topDishes") >= 0 && (d.topDishes || []).length) {
+        el.appendChild(h("div", { class: "section-title", text: "Top dishes" }));
+        el.appendChild(list(d.topDishes.map((x) => row(x.dish, "served " + x.served + "×", "★ " + Number(x.average).toFixed(1)))));
+      }
+    },
+  },
+  "meals.announcements": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "announcements",
+    title: "Announcements",
+    description: "Recent family announcements, newest first.",
+    size: [2, 2],
+    refresh: 300,
+    params: [LIMIT(6, 100)],
+    render(el, d) {
+      const items = d.items || [];
+      if (!items.length) return el.appendChild(empty("No announcements."));
+      el.appendChild(list(items.map((a) => row(a.message, [a.by, ago(a.at)].filter(Boolean).join(" · "), null, { cls: "wrap" }))));
+    },
+  },
+  "meals.members": {
+    group: "Family meals",
+    source: "meals",
+    endpoint: "members",
+    title: "Family members",
+    description: "Names and roles.",
+    size: [1, 1],
+    refresh: 3600,
+    render(el, d) {
+      el.appendChild(h("div", { class: "chips", dir: "rtl" }, (d.members || []).map((m) => h("span", { class: "chip" + (m.role === "admin" ? " strong" : "") }, auto(m.name)))));
+    },
+  },
+
+  // ---------------------------------------------------------------- generic
+  "custom.value": {
+    group: "Custom",
+    title: "Single value",
+    description: "Any one figure from any endpoint, as a big number. Pick the field from a live sample.",
+    custom: true,
+    size: [1, 1],
+    refresh: 300,
+    params: [
+      { name: "label", label: "Label", type: "text", default: "" },
+      { name: "format", label: "Format", type: "select", options: [{ value: "number", label: "Number" }, { value: "money", label: "Money (SAR)" }, { value: "compact", label: "Compact (12.9K)" }, { value: "percent", label: "Percent (0.42 → 42%)" }, { value: "text", label: "Text" }], default: "number" },
+    ],
+    render(el, d, cfg) {
+      const v = pick(d, cfg.path);
+      const f = cfg.params.format;
+      const shown = v === undefined || v === null ? "—" : f === "money" ? money(v) : f === "compact" ? compact(v) : f === "percent" ? Math.round(Number(v) * 100) + "%" : f === "text" ? String(v) : num(v);
+      el.appendChild(h("div", { class: "big-value" }, h("div", { class: "big-num" }, auto(shown)), h("div", { class: "big-label", text: cfg.params.label || cfg.path || "" })));
+    },
+  },
+  "custom.raw": {
+    group: "Custom",
+    title: "Raw data",
+    description: "Everything an endpoint returns, as a readable tree. Handy for exploring what's there.",
+    custom: true,
+    size: [2, 2],
+    refresh: 600,
+    render(el, d, cfg) {
+      el.appendChild(tree(cfg.path ? pick(d, cfg.path) : d, 0));
+    },
+  },
+};
+
+function tree(v, depth) {
+  if (v === null || typeof v !== "object") return h("span", { class: "tree-val", dir: "auto", text: v === null ? "null" : String(v) });
+  const keys = Object.keys(v);
+  if (!keys.length) return h("span", { class: "tree-val", text: Array.isArray(v) ? "[]" : "{}" });
+  if (depth > 5) return h("span", { class: "tree-val", text: "…" });
+  return h(
+    "ul",
+    { class: "tree" },
+    keys.slice(0, 60).map((k) => h("li", null, h("span", { class: "tree-key", text: k + ": " }), tree(v[k], depth + 1)))
+  );
+}
+
+/** Starter board for a tenant with no boards yet, from what it has connected. */
+export function starterLayout(sources) {
+  const org = sources.organizer && sources.organizer.connected;
+  const meals = sources.meals && sources.meals.connected;
+  // Laid out to fill a 4-column screen row by row without gaps.
+  const w = [{ type: "clock" }];
+  if (meals) w.push({ type: "meals.today" });
+  if (org) w.push({ type: "custom.value", source: "organizer", endpoint: "summary", path: "data.cash_in_personal_accounts", params: { label: "Cash in personal accounts", format: "money" } });
+  if (org) w.push({ type: "org.summary" }, { type: "org.needs" }, { type: "org.transactions" }, { type: "org.spending" }, { type: "org.upcoming" });
+  if (meals) w.push({ type: "meals.shopping", w: 1 }, { type: "meals.voting" }, { type: "meals.announcements", w: 1 });
+  if (!org && !meals) w.push({ type: "custom.raw", source: "organizer", endpoint: "me", w: 3 });
+  return {
+    columns: 4,
+    theme: "dark",
+    widgets: w.map((x, i) => {
+      const n = newWidget(x.type, x, i);
+      if (x.w) n.w = x.w;
+      if (x.params) Object.assign(n.params, x.params);
+      return n;
+    }),
+  };
+}
+
+export function newWidget(type, extra, seq) {
+  const def = CATALOG[type];
+  const params = {};
+  (def.params || []).forEach((p) => (params[p.name] = p.default));
+  const w = {
+    id: "w" + Date.now().toString(36) + (seq || 0) + Math.random().toString(36).slice(2, 6),
+    type,
+    title: "",
+    w: def.size[0],
+    h: def.size[1],
+    refresh: def.refresh,
+    params,
+  };
+  if (def.fields) w.fields = def.fields.filter((f) => f.default !== false).map((f) => f.key);
+  if (def.custom) {
+    w.source = (extra && extra.source) || "organizer";
+    w.endpoint = (extra && extra.endpoint) || "summary";
+    w.path = (extra && extra.path) || "";
+  }
+  return w;
+}
+
+/** The data URL a widget reads, or null for local widgets. */
+export function dataUrl(w) {
+  const def = CATALOG[w.type];
+  if (!def || def.local) return null;
+  const source = def.custom ? w.source : def.source;
+  const endpoint = def.custom ? w.endpoint : def.endpoint;
+  const q = [];
+  (def.params || []).forEach((p) => {
+    if (p.local || def.custom) return;
+    const v = w.params ? w.params[p.name] : undefined;
+    if (v !== undefined && v !== null && v !== "") q.push(encodeURIComponent(p.name) + "=" + encodeURIComponent(v));
+  });
+  return "/api/data/" + source + "/" + endpoint + (q.length ? "?" + q.join("&") : "");
+}
