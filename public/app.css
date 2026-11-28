@@ -495,3 +495,24 @@ body.editing .card-tools { margin-left: auto; }
 .card.otp-new { animation: otp-pulse 1.4s ease-in-out 5; }
 @keyframes otp-pulse { 0%, 100% { box-shadow: var(--shadow); } 50% { box-shadow: 0 0 0 4px var(--accent); } }
 .card-body[dir="rtl"] .otp-code, .otp-latest[dir="rtl"] .otp-code { align-self: flex-end; }
+
+/* ---------------------------------------------------------------- balances: tiles & pick list */
+.acct-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); grid-gap: 0.7rem; }
+.acct-tile { background: var(--surface-2); border-radius: 0.7rem; padding: 0.8rem 0.9rem; min-width: 0; text-align: start; }
+.acct-tile.kind-wallet { box-shadow: inset 3px 0 0 var(--accent); }
+.acct-tile[dir="rtl"].kind-wallet { box-shadow: inset -3px 0 0 var(--accent); }
+.acct-tile-type { font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); }
+.acct-tile-name { font-weight: 600; margin-top: 0.25rem; overflow-wrap: anywhere; }
+.acct-tile-bank { font-size: 0.78rem; color: var(--text-2); }
+.acct-tile-balance { font-size: 1.6rem; font-weight: 600; margin-top: 0.35rem; line-height: 1.2; overflow-wrap: anywhere; }
+.acct-tile-balance.muted { font-size: 1rem; color: var(--text-2); }
+.acct-tile-balance.negative { color: var(--critical-text); }
+.acct-tile-detail { font-size: 0.75rem; color: var(--text-2); margin-top: 0.2rem; }
+.row-right.muted { color: var(--text-2); }
+.field.wide { grid-column: 1 / -1; }
+.picklist { border: 1px solid var(--border); border-radius: 0.6rem; padding: 0.3rem 0.6rem; max-height: 18rem; overflow: auto; background: var(--surface-2); }
+.pick-head { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-2); margin: 0.6rem 0 0.2rem; }
+.pick-item { display: flex; align-items: center; border-top: 1px solid var(--grid); }
+.pick-item .check { flex: 1; margin: 0; padding: 0.4rem 0; }
+.pick-item.on .check span { font-weight: 600; }
+.pick-item .icon-btn { width: 1.9rem; height: 1.9rem; }

@@ -20,6 +20,8 @@ const ORG = {
       { id: "a4", name: "Salary", type: "current", usage: "personal", currency: "SAR", balance: 11068.37, balance_source: "stated_by_bank", is_credit_card: false, numbers: [{ last_digits: "0087", type: "account" }] } ], cards_not_linked: [] },
     { id: "b3", name: "Derayah", type: "investment_platform", your_money: 15400, currency: "SAR", balances_known: 1, balances_missing: 0, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
       { id: "w1", name: "محفظة دراية", type: "investment", usage: "personal", currency: "SAR", balance: 15400, balance_source: "counted_from_your_entry", balance_note: "cash counted forward from the figure you entered for 2026-10-01, through 6 movements", is_credit_card: false, numbers: [] } ], cards_not_linked: [] },
+    { id: "b5", name: "Sukuk Platform", type: "investment_platform", your_money: 5200, currency: "SAR", balances_known: 1, balances_missing: 0, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
+      { id: "w2", name: "Sukuk", type: "investment", usage: "personal", currency: "SAR", balance: 5200, balance_source: "counted_from_your_entry", is_credit_card: false, numbers: [] } ], cards_not_linked: [] },
     { id: "b4", name: "Riyad Bank", type: "bank", your_money: null, currency: "SAR", balances_known: 0, balances_missing: 1, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
       { id: "a5", name: "Company account", type: "current", usage: "business", currency: "SAR", balance: null, balance_source: null, is_credit_card: false, numbers: [{ last_digits: "7730", type: "account" }] } ], cards_not_linked: [] } ] }),
   transactions: () => ({ data: [

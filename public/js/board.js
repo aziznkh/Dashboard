@@ -695,6 +695,12 @@ export class Board {
           grid.appendChild(field(p.label, picker.el, "Search, then choose the right one from the list."));
           return;
         }
+        if (p.type === "picklist") {
+          const pl = this.pickList(p, Array.isArray(v) ? v : []);
+          controls[p.name] = { p, list: pl };
+          grid.appendChild(h("div", { class: "field wide" }, h("span", { class: "field-label", text: p.label }), pl.el, p.hint ? h("span", { class: "field-hint", text: p.hint }) : null));
+          return;
+        }
         if (p.type === "remote") {
           c = this.remoteSelect(p, v);
           controls[p.name] = { p, c: c.select, names: c.names, meta: c.meta };
@@ -736,6 +742,10 @@ export class Board {
           w.params = w.params || {};
           Object.keys(controls).forEach((k) => {
             const x = controls[k];
+            if (x.list) {
+              w.params[k] = x.list.value();
+              return;
+            }
             if (x.city) {
               const place = x.city.value();
               if (place) Object.assign(w.params, place);
@@ -762,6 +772,59 @@ export class Board {
         "primary"
       )
     );
+  }
+
+  /** Choose several items from live data and put them in order (ticked ones first, with arrows). */
+  pickList(p, value) {
+    let chosen = value.map(String);
+    let options = [];
+    const box = h("div", { class: "picklist" }, h("span", { class: "muted", text: "Loading…" }));
+    const draw = () => {
+      clear(box);
+      if (!options.length) return box.appendChild(h("span", { class: "muted", text: "Nothing to choose from." }));
+      const byId = {};
+      options.forEach((o) => (byId[o.value] = o));
+      chosen = chosen.filter((id) => byId[id]);
+      const item = (o, on, i) =>
+        h(
+          "div",
+          { class: "pick-item" + (on ? " on" : "") },
+          h("label", { class: "check" }, (() => {
+            const cb = h("input", { type: "checkbox" });
+            cb.checked = on;
+            cb.addEventListener("change", () => {
+              if (cb.checked) chosen.push(o.value);
+              else chosen = chosen.filter((id) => id !== o.value);
+              draw();
+            });
+            return cb;
+          })(), h("span", { dir: "auto", text: o.label }), on && o.group ? h("small", { class: "muted", text: " · " + o.group }) : null),
+          on ? iconButton("up", "Move up", () => { if (i > 0) { chosen.splice(i - 1, 0, chosen.splice(i, 1)[0]); draw(); } }) : null,
+          on ? iconButton("down", "Move down", () => { if (i < chosen.length - 1) { chosen.splice(i + 1, 0, chosen.splice(i, 1)[0]); draw(); } }) : null
+        );
+      if (chosen.length) {
+        box.appendChild(h("div", { class: "pick-head", text: "Shown, in this order" }));
+        chosen.forEach((id, i) => box.appendChild(item(byId[id], true, i)));
+      } else box.appendChild(h("div", { class: "pick-head", text: "None ticked: every matching account is shown" }));
+      let group = null;
+      options.filter((o) => chosen.indexOf(o.value) < 0).forEach((o) => {
+        if (o.group !== group) {
+          group = o.group;
+          box.appendChild(h("div", { class: "pick-head", text: group || "Others" }));
+        }
+        box.appendChild(item(o, false));
+      });
+    };
+    api(p.endpoint).then(
+      (res) => {
+        options = p.options(res);
+        draw();
+      },
+      (e) => {
+        clear(box).appendChild(h("span", { class: "form-error", text: e.message }));
+      }
+    );
+    return { el: box, value: () => chosen.slice() };
   }
 
   /** City search for the weather widget: type a name, pick from the matches. */

@@ -35,6 +35,13 @@ showing and refreshing what you put on it.
 - **Arabic and English side by side.** Every line follows its own language: Arabic reads right to
   left, English left to right. A widget's settings can force one direction and set its alignment
   (left, centre, right).
+- **Banks & balances** and **Investment wallets** show only what you choose:
+  - everything, banks only, or investment platforms only, with or without credit cards;
+  - the accounts you tick, in the order you set;
+  - as a vertical list (grouped by bank with subtotals, or flat) or side by side as tiles;
+  - with an optional total of your own money (credit limits are never counted).
+
+  Wallets also show their returns this month.
 - **Account balance** keeps bank accounts, credit cards and investment wallets apart. It shows:
   - your own label for the account;
   - the bank or platform and its last digits;

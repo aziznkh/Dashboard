@@ -151,6 +151,154 @@ function norm(text) {
     .trim();
 }
 
+/** "Banks & balances" and "Investment wallets": one widget, two starting points. */
+function balancesWidget(opts) {
+  return {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "banks",
+    title: opts.title,
+    description: opts.description,
+    size: opts.size,
+    refresh: 600,
+    params: [
+      {
+        name: "show",
+        label: "Show",
+        type: "select",
+        local: true,
+        options: [
+          { value: "all", label: "Everything: banks and investment platforms" },
+          { value: "banks", label: "Banks only (accounts and cards)" },
+          { value: "platforms", label: "Investment platforms only (wallets)" },
+        ],
+        default: opts.show,
+      },
+      { name: "cards", label: "Credit cards", type: "select", local: true, options: [{ value: "yes", label: "Include" }, { value: "no", label: "Leave out" }], default: "yes" },
+      {
+        name: "pick",
+        label: "Accounts to show, in order",
+        type: "picklist",
+        local: true,
+        endpoint: "/api/data/organizer/banks",
+        hint: "Tick the accounts to show and order them with the arrows. Tick none to show every account that matches “Show”.",
+        options: (res) => {
+          const out = [];
+          (res.data || []).forEach((bank) =>
+            (bank.accounts || []).forEach((acc) => {
+              const kind = accountKind(bank, acc);
+              out.push({ value: String(acc.id), group: KIND_GROUP[kind], label: acc.name + " — " + bank.name + (acc.numbers && acc.numbers[0] ? " (•• " + acc.numbers[0].last_digits + ")" : "") });
+            })
+          );
+          const order = [KIND_GROUP.bank, KIND_GROUP.credit, KIND_GROUP.wallet];
+          return out.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
+        },
+      },
+      {
+        name: "layout",
+        label: "Layout",
+        type: "select",
+        local: true,
+        options: [{ value: "vertical", label: "Vertical: a list" }, { value: "horizontal", label: "Horizontal: side by side" }],
+        default: opts.layout,
+      },
+      { name: "grouping", label: "In a vertical list", type: "select", local: true, options: [{ value: "bank", label: "Group by bank, with subtotals" }, { value: "flat", label: "One list, in the order chosen" }], default: "bank" },
+      { name: "total", label: "Total at the top", type: "select", local: true, options: [{ value: "yes", label: "Show" }, { value: "no", label: "Hide" }], default: "yes" },
+    ],
+    /** Wallet returns this month, when wallets may be shown. */
+    extra(w) {
+      const show = (w.params && w.params.show) || opts.show;
+      return show === "banks" ? [] : ["/api/data/organizer/investments?period=month"];
+    },
+    render(el, res, cfg) {
+      const p = cfg.params || {};
+      const show = p.show || opts.show;
+      let items = [];
+      (res.data || []).forEach((bank) => (bank.accounts || []).forEach((acc) => items.push({ acc, bank, kind: accountKind(bank, acc) })));
+      if (show === "banks") items = items.filter((x) => x.kind !== "wallet");
+      if (show === "platforms") items = items.filter((x) => x.kind === "wallet");
+      if (p.cards === "no") items = items.filter((x) => x.kind !== "credit");
+      const pick = Array.isArray(p.pick) ? p.pick : [];
+      if (pick.length) items = pick.map((id) => items.filter((x) => String(x.acc.id) === String(id))[0]).filter(Boolean);
+      if (!items.length) return el.appendChild(empty(pick.length ? "None of the chosen accounts match “Show”. Check this widget's settings." : "No accounts to show."));
+
+      const returns = {};
+      const inv = res.extra && res.extra[0];
+      if (inv && Array.isArray(inv.data)) inv.data.forEach((x) => (returns[String(x.id)] = x.in_period ? x.in_period.returns : null));
+
+      // Own money only: credit-card limits are not money you have.
+      const own = items.filter((x) => x.kind !== "credit");
+      const known = own.filter((x) => x.acc.balance !== null && x.acc.balance !== undefined);
+      if (p.total !== "no" && own.length) {
+        const sum = known.reduce((t, x) => t + (Number(x.acc.balance) || 0), 0);
+        el.appendChild(
+          h("div", { class: "hero-line" }, h("span", { class: "hero-num", text: money(sum, "SAR") }), h("span", { class: "hero-cap", text: (show === "platforms" ? "in wallets" : "total") + (known.length < own.length ? " · " + (own.length - known.length) + " without a balance" : "") }))
+        );
+      }
+
+      const balanceText = (x) => (x.acc.balance === null || x.acc.balance === undefined ? "No balance yet" : money(x.acc.balance, x.acc.currency));
+      const detail = (x) => {
+        if (x.kind === "credit") return "available credit" + (x.acc.left_to_pay_on_statement ? " · " + money(x.acc.left_to_pay_on_statement, x.acc.currency) + " to pay" : "");
+        if (x.kind === "wallet" && returns[String(x.acc.id)]) return "returns this month " + money(returns[String(x.acc.id)], x.acc.currency);
+        return null;
+      };
+      const digits = (x) => (x.acc.numbers && x.acc.numbers[0] ? "•• " + x.acc.numbers[0].last_digits : null);
+
+      if (p.layout === "horizontal") {
+        el.appendChild(
+          h(
+            "div",
+            { class: "acct-tiles" },
+            items.map((x) =>
+              h(
+                "div",
+                { class: "acct-tile kind-" + x.kind, dir: dirFor(x.acc.name, "ltr") },
+                h("div", { class: "acct-tile-type", text: KIND_LABEL[x.kind](x.acc) + (x.acc.usage === "business" ? " · business" : "") }),
+                h("div", { class: "acct-tile-name" }, auto(x.acc.name)),
+                h("div", { class: "acct-tile-bank" }, auto([x.bank.name, digits(x)].filter(Boolean).join(" · "))),
+                h("div", { class: "acct-tile-balance" + (x.acc.balance === null || x.acc.balance === undefined ? " muted" : Number(x.acc.balance) < 0 ? " negative" : "") }, h("bdi", { dir: "ltr", text: balanceText(x) })),
+                detail(x) ? h("div", { class: "acct-tile-detail" }, h("bdi", { dir: "ltr", text: detail(x) })) : null
+              )
+            )
+          )
+        );
+        return;
+      }
+
+      const rowOf = (x, withBank) =>
+        row(x.acc.name, [withBank ? x.bank.name : null, digits(x), KIND_LABEL[x.kind](x.acc), detail(x)].filter(Boolean).join(" · "), balanceText(x), {
+          rightCls: "num" + (x.acc.balance === null || x.acc.balance === undefined ? " muted" : ""),
+        });
+      if (p.grouping === "flat") {
+        el.appendChild(list(items.map((x) => rowOf(x, true))));
+        return;
+      }
+      // Grouped by bank, banks in the order their first account appears.
+      const groups = [];
+      items.forEach((x) => {
+        let g = groups.filter((y) => y.bank === x.bank)[0];
+        if (!g) groups.push((g = { bank: x.bank, items: [] }));
+        g.items.push(x);
+      });
+      el.appendChild(
+        h(
+          "div",
+          { class: "groups" },
+          groups.map((g) => {
+            const sub = g.items.filter((x) => x.kind !== "credit" && x.acc.balance !== null && x.acc.balance !== undefined).reduce((t, x) => t + (Number(x.acc.balance) || 0), 0);
+            return h(
+              "section",
+              { class: "group", dir: dirFor(g.bank.name, "ltr") },
+              h("div", { class: "group-head" }, auto(g.bank.name + (g.bank.type === "investment_platform" ? " · investment platform" : ""), "group-title"), h("span", { class: "group-total", text: money(sub, "SAR") })),
+              list(g.items.map((x) => rowOf(x, false)))
+            );
+          })
+        )
+      );
+    },
+  };
+}
+
 function picked(cfg, def) {
   const f = cfg.fields;
   return Array.isArray(f) && f.length ? f : def.fields.filter((x) => x.default !== false).map((x) => x.key);
@@ -271,45 +419,20 @@ export const CATALOG = {
       if (d.period) el.appendChild(h("div", { class: "foot-note", text: d.period.from + " → " + d.period.to }));
     },
   },
-  "org.banks": {
-    group: "Organizer",
-    source: "organizer",
-    endpoint: "banks",
+  "org.banks": balancesWidget({
     title: "Banks & balances",
-    description: "Each bank and investment platform with your money there and its accounts.",
+    description: "Balances of the accounts you choose, in the order you choose: banks, cards, investment wallets or all of them, as a list or side by side.",
+    show: "all",
+    layout: "vertical",
     size: [2, 2],
-    refresh: 600,
-    params: [{ name: "accounts", label: "Show accounts", type: "select", options: [{ value: "yes", label: "Yes" }, { value: "no", label: "No" }], default: "yes" }],
-    render(el, res, cfg) {
-      const banks = res.data || [];
-      if (!banks.length) return el.appendChild(empty("No banks yet."));
-      el.appendChild(
-        h(
-          "div",
-          { class: "groups" },
-          banks.map((b) =>
-            h(
-              "section",
-              { class: "group" },
-              h("div", { class: "group-head" }, auto(b.name, "group-title"), h("span", { class: "group-total", text: b.your_money === null ? "—" : money(b.your_money, b.currency) })),
-              cfg.params.accounts !== "no" && b.accounts && b.accounts.length
-                ? list(
-                    b.accounts.map((a) =>
-                      row(
-                        a.name,
-                        a.is_credit_card ? "Card" + (a.left_to_pay_on_statement ? " · " + money(a.left_to_pay_on_statement, a.currency) + " to pay" : "") : (a.numbers && a.numbers[0] ? "•• " + a.numbers[0].last_digits : a.type),
-                        a.balance === null ? "—" : money(a.balance, a.currency),
-                        { rightCls: "num" }
-                      )
-                    )
-                  )
-                : null
-            )
-          )
-        )
-      );
-    },
-  },
+  }),
+  "org.wallets": balancesWidget({
+    title: "Investment wallets",
+    description: "Cash in your investment wallets, kept apart from the banks, with this month's returns. Choose which wallets and their order.",
+    show: "platforms",
+    layout: "horizontal",
+    size: [2, 1],
+  }),
   "org.accounts": {
     group: "Organizer",
     source: "organizer",
