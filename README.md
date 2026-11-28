@@ -8,8 +8,8 @@ and it keeps showing and refreshing what you put on it.
 
 - **PIN only on screens.** A TV or tablet enters the PIN once and stays signed in. Changing the PIN
   signs every screen out.
-- **Pick what you see.** Add widgets from a catalog of 24 (each API endpoint, a clock, a single
-  value from any field, raw data), size them, order them, and choose which figures a widget shows.
+- **Pick what you see.** Add widgets from a catalog of 25 (each API endpoint, a clock, a single
+  value from any field, one account's balance picked from a list, raw data), size them, order them, and choose which figures a widget shows.
 - **Each widget is controlled separately.** Every widget has its own refresh interval
   (15 s – 1 h, or manual), plus refresh-now and pause/resume buttons and a countdown line. It
   marks itself amber when its data is stale and shows its last good data, dimmed, if a refresh

@@ -60,6 +60,11 @@ const ORG = {
     { id: 913, at: at(12), type: "passcode", sender: "Absher" },
     { id: 914, at: at(5), type: "bill", sender: "STC", text: "فاتورتك بمبلغ 230 ريال" } ] }),
 };
+ORG.accounts = () => {
+  const data = [];
+  ORG.banks().data.forEach((b) => b.accounts.forEach((a) => data.push(Object.assign({}, a, { balance: a.is_credit_card ? a.balance : jitter(a.balance, 0.01), bank: { id: b.id, name: b.name } }))));
+  return { data, meta: { count: data.length } };
+};
 ORG.summary = ((base) => () => { const r = base(); r.data.net = Math.round((r.data.money_in - r.data.money_out) * 100) / 100; return r; })(ORG.summary);
 
 const meal = (slot, dish, cook, status, cal, away, rating) => ({ slot, dish, recipe: null, ingredients: [], calories: cal, orderedOut: false, cook, cookStatus: status, notAttending: away, rating });

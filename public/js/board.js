@@ -48,6 +48,7 @@ class Runner {
     if (this.w.title) return this.w.title;
     if (!this.def) return "Unknown widget";
     if (this.def.custom) return (this.w.params && this.w.params.label) || this.def.title + " · " + this.w.endpoint;
+    if (this.def.titleParam && this.w.params && this.w.params[this.def.titleParam]) return this.w.params[this.def.titleParam];
     return this.def.title;
   }
 
@@ -505,7 +506,7 @@ export class Board {
                   this.layout().widgets.push(w);
                   m.close();
                   this.changed();
-                  if (d.custom) this.editWidget(w);
+                  if (d.custom || d.configure) this.editWidget(w);
                 },
               },
               h("strong", { text: d.title }),
@@ -589,6 +590,12 @@ export class Board {
       def.params.forEach((p) => {
         const v = draft.params && draft.params[p.name] !== undefined ? draft.params[p.name] : p.default;
         let c;
+        if (p.type === "remote") {
+          c = this.remoteSelect(p, v);
+          controls[p.name] = { p, c: c.select, names: c.names };
+          grid.appendChild(field(p.label, c.el));
+          return;
+        }
         if (p.type === "select") c = select(p.options, v);
         else if (p.type === "number") c = h("input", { type: "number", min: p.min, max: p.max, value: v });
         else c = h("input", { type: "text", value: v || "" });
@@ -626,6 +633,8 @@ export class Board {
               v = Math.max(x.p.min || 1, Math.min(x.p.max || 999, parseInt(v, 10) || x.p.default));
             }
             w.params[k] = v;
+            // A drop-down filled from live data also names the card (e.g. the account's name).
+            if (x.p.type === "remote" && def.titleParam) w.params[def.titleParam] = x.names[v] || w.params[def.titleParam] || "";
           });
           if (fieldBoxes) w.fields = fieldBoxes.filter((b) => b.checked).map((b) => b.value);
           if (customBox) {
@@ -639,6 +648,34 @@ export class Board {
         "primary"
       )
     );
+  }
+
+  /** A drop-down whose options come from live data (e.g. the Organizer's accounts). */
+  remoteSelect(p, value) {
+    const sel = h("select", { "aria-label": p.label });
+    const names = {};
+    const status = h("span", { class: "muted" });
+    const fill = async () => {
+      clear(sel).appendChild(h("option", { value: value || "" }, "Loading…"));
+      status.textContent = "";
+      try {
+        const opts = p.options(await api(p.endpoint));
+        clear(sel);
+        sel.appendChild(h("option", { value: "" }, opts.length ? "Choose…" : "Nothing to choose from"));
+        opts.forEach((o) => {
+          names[o.value] = o.name || o.label;
+          const opt = h("option", { value: String(o.value) }, o.label);
+          if (String(o.value) === String(value)) opt.selected = true;
+          sel.appendChild(opt);
+        });
+        if (value && !opts.some((o) => String(o.value) === String(value))) status.textContent = "The saved choice is no longer in the list.";
+      } catch (e) {
+        clear(sel).appendChild(h("option", { value: value || "" }, value ? "(saved choice)" : "Couldn't load the list"));
+        status.textContent = e.message;
+      }
+    };
+    fill();
+    return { el: h("div", null, h("div", { class: "select-row" }, sel, iconButton("refresh", "Reload the list", fill)), status), select: sel, names };
   }
 
   boardSettings() {

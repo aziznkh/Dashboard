@@ -215,6 +215,52 @@ export const CATALOG = {
       el.appendChild(list(rows.map((a) => row(a.name, (a.bank ? a.bank.name : "") + (a.is_credit_card ? " · card" : ""), a.balance === null ? "—" : money(a.balance, a.currency), { rightCls: "num" }))));
     },
   },
+  "org.account": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "accounts",
+    title: "Account balance",
+    description: "One account or card you pick from a list, shown as a big balance.",
+    size: [1, 1],
+    refresh: 600,
+    configure: true,
+    titleParam: "accountName",
+    params: [
+      {
+        name: "account",
+        label: "Account",
+        type: "remote",
+        local: true,
+        endpoint: "/api/data/organizer/accounts",
+        // Each account becomes one entry of the drop-down list.
+        options: (res) =>
+          (res.data || []).map((a) => ({
+            value: a.id,
+            label: [a.bank ? a.bank.name : null, a.name].filter(Boolean).join(" · ") + (a.numbers && a.numbers[0] ? " (•• " + a.numbers[0].last_digits + ")" : "") + (a.is_credit_card ? " · card" : ""),
+            name: a.name,
+          })),
+      },
+    ],
+    render(el, res, cfg) {
+      const id = cfg.params.account;
+      if (!id) return el.appendChild(empty("Pick an account in this widget's settings."));
+      const a = (res.data || []).filter((x) => String(x.id) === String(id))[0];
+      if (!a) return el.appendChild(empty("That account isn't in the Organizer any more. Pick another in settings."));
+      const sub = [a.bank ? a.bank.name : null, a.numbers && a.numbers[0] ? "•• " + a.numbers[0].last_digits : null].filter(Boolean).join(" · ");
+      const source = a.balance_source === "stated_by_bank" ? "As stated by the bank" : a.balance_source === "counted_from_your_entry" ? "Counted from your entries" : null;
+      el.appendChild(
+        h(
+          "div",
+          { class: "big-value" },
+          h("div", { class: "big-label", text: a.is_credit_card ? "Available credit" : "Balance" }),
+          h("div", { class: "big-num" + (Number(a.balance) < 0 ? " negative" : "") }, auto(a.balance === null ? "—" : money(a.balance, a.currency))),
+          h("div", { class: "big-label" }, auto(sub)),
+          a.is_credit_card && a.left_to_pay_on_statement ? h("div", { class: "big-extra" }, badge(money(a.left_to_pay_on_statement, a.currency) + " to pay", "serious", "alert")) : null,
+          source || a.balance_note ? h("div", { class: "foot-note", title: a.balance_note || "", text: source || a.balance_note }) : null
+        )
+      );
+    },
+  },
   "org.transactions": {
     group: "Organizer",
     source: "organizer",
