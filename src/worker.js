@@ -26,7 +26,7 @@ const SCREEN_SESSION_DAYS = 400; // browsers cap cookie lifetime at 400 days
 const MANAGER_SESSION_MS = 12 * 3600000;
 const ADMIN_SESSION_MS = 12 * 3600000;
 const ID_RE = /^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/;
-const RESERVED = new Set(["admin", "api", "signup", "t", "assets", "static", "login", "logout", "www"]);
+const RESERVED = new Set(["admin", "api", "signup", "open", "t", "js", "assets", "static", "login", "logout", "www"]);
 const PIN_RE = /^\d{4,8}$/;
 const MAX_LAYOUT_BYTES = 64 * 1024;
 const MAX_BOARDS = 12;
@@ -206,7 +206,7 @@ function tenantView(t) {
   } catch {}
   const sources = {};
   for (const [name, s] of Object.entries(SOURCES)) if (!s.noKey) sources[name] = { label: s.label, connected: Boolean(hints[name]), hint: hints[name] || null };
-  return { id: t.id, name: t.name, sources };
+  return { id: t.id, name: t.name, sources, showPasscodes: Boolean(t.show_passcodes) };
 }
 
 async function newTenantRecord(env, { id, name, pin, managerCode, keys, owner }) {
@@ -221,12 +221,13 @@ async function newTenantRecord(env, { id, name, pin, managerCode, keys, owner })
 async function proxy(env, tenant, source, endpoint, params) {
   const src = SOURCES[source];
   if (!src || !Object.prototype.hasOwnProperty.call(src.endpoints, endpoint)) return fail(404, "not_found", "No such source or endpoint.");
-  const refused = src.check(endpoint, params);
+  const opts = { showPasscodes: Boolean(tenant.show_passcodes) };
+  const refused = src.check(endpoint, params, opts);
   if (refused) return fail(403, "not_allowed", refused);
 
   if (env.MOCK === "1" && !src.noKey) {
-    const out = mockAnswer(source, endpoint);
-    return out ? json(src.sanitize(endpoint, out)) : fail(404, "not_found", "No mock for that endpoint.");
+    const out = mockAnswer(source, endpoint, params);
+    return out ? json(src.sanitize(endpoint, out, opts)) : fail(404, "not_found", "No mock for that endpoint.");
   }
 
   let key = null;
@@ -260,7 +261,7 @@ async function proxy(env, tenant, source, endpoint, params) {
     if (res.status === 429) return fail(429, "rate_limited", `${src.label} says too many requests. Slow the refresh down.`, { "retry-after": res.headers.get("retry-after") || "60" });
     return fail(502, "upstream_error", `${src.label} answered ${res.status}${typeof upstreamMsg === "string" ? `: ${upstreamMsg}` : ""}.`);
   }
-  data = src.sanitize(endpoint, data);
+  data = src.sanitize(endpoint, data, opts);
   cache.set(cacheKey, { at: Date.now(), body: data });
   if (cache.size > 500) cache.delete(cache.keys().next().value);
   return json(data);
@@ -437,6 +438,10 @@ async function handle(request, env, ctx) {
         if (!PIN_RE.test(String(b.pin))) return fail(400, "bad_pin", "PIN must be 4–8 digits.");
         const p = await hashSecret(String(b.pin));
         Object.assign(patch, { pin_hash: p.hash, pin_salt: p.salt, bump_session: true });
+      }
+      if (b.showPasscodes !== undefined) {
+        patch.show_passcodes = b.showPasscodes ? 1 : 0;
+        for (const k of [...cache.keys()]) if (k.startsWith(tenant.id + " ")) cache.delete(k);
       }
       if (b.managerCode !== undefined) {
         if (!validManagerCode(b.managerCode)) return fail(400, "bad_code", "Manager code must be at least 8 characters.");

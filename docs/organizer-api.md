@@ -21,4 +21,4 @@ Source of truth: `aziznkh/Daily-organizer` → `deploy/worker/src/api.js` (guide
 | `/needs` | – | Needs attention |
 | `/upcoming` | `days` (default 60, ≤366) | Coming up |
 | `/feed` | `limit`, `since_id` | Live feed |
-| `/passcodes` | – | **Not offered**: a wall screen never shows one-time passcodes. `kind=passcode` on `/messages` is refused and passcode text/codes are stripped from `/feed`. |
+| `/passcodes` | – | Not offered as its own widget. Passcodes appear in the Live feed (filter by kind "Passcodes (OTP)" or the word OTP). By default their code and text are stripped and `kind=passcode` on `/messages` is refused. A manager can switch that off per dashboard in Settings. |

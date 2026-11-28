@@ -42,13 +42,23 @@ CREATE TABLE IF NOT EXISTS settings (
 );
 `;
 
-const TENANT_COLS = ["name", "pin_hash", "pin_salt", "mgr_hash", "mgr_salt", "keys_enc", "key_hints", "session_ver", "status", "is_owner", "last_seen_at"];
+const TENANT_COLS = ["name", "pin_hash", "pin_salt", "mgr_hash", "mgr_salt", "keys_enc", "key_hints", "session_ver", "status", "is_owner", "last_seen_at", "show_passcodes"];
+
+// Columns added after the first release, applied once to an existing database.
+const UPGRADES = ["ALTER TABLE tenants ADD COLUMN show_passcodes INTEGER NOT NULL DEFAULT 0"];
 
 export class Store extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.sql.exec(SCHEMA);
+    for (const stmt of UPGRADES) {
+      try {
+        this.sql.exec(stmt);
+      } catch (e) {
+        // already applied
+      }
+    }
   }
 
   one(query, ...args) {

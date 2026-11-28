@@ -18,7 +18,10 @@ const ORG = {
       { id: "a3", name: "Visa Signature", type: "credit_card", usage: "personal", currency: "SAR", balance: 12400, is_credit_card: true, available_credit: 12400, left_to_pay_on_statement: 2310.5, numbers: [{ last_digits: "9012", type: "card" }] } ], cards_not_linked: [] },
     { id: "b2", name: "SNB", type: "bank", your_money: 11068.37, currency: "SAR", balances_known: 1, balances_missing: 0, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
       { id: "a4", name: "Salary", type: "current", usage: "personal", currency: "SAR", balance: 11068.37, balance_source: "stated_by_bank", is_credit_card: false, numbers: [{ last_digits: "0087", type: "account" }] } ], cards_not_linked: [] },
-    { id: "b3", name: "Derayah", type: "investment_platform", your_money: 15400, currency: "SAR", balances_known: 1, balances_missing: 0, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [], cards_not_linked: [] } ] }),
+    { id: "b3", name: "Derayah", type: "investment_platform", your_money: 15400, currency: "SAR", balances_known: 1, balances_missing: 0, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
+      { id: "w1", name: "محفظة دراية", type: "investment", usage: "personal", currency: "SAR", balance: 15400, balance_source: "counted_from_your_entry", balance_note: "cash counted forward from the figure you entered for 2026-10-01, through 6 movements", is_credit_card: false, numbers: [] } ], cards_not_linked: [] },
+    { id: "b4", name: "Riyad Bank", type: "bank", your_money: null, currency: "SAR", balances_known: 0, balances_missing: 1, credit_cards: { available: 0, left_to_pay: 0 }, accounts: [
+      { id: "a5", name: "Company account", type: "current", usage: "business", currency: "SAR", balance: null, balance_source: null, is_credit_card: false, numbers: [{ last_digits: "7730", type: "account" }] } ], cards_not_linked: [] } ] }),
   transactions: () => ({ data: [
     { id: 912, at: at(14), direction: "out", amount: 86.5, currency: "SAR", account: { id: "a3", name: "Visa Signature" }, description: "Starbucks", category: { id: "coffee", name: "Coffee", name_ar: "قهوة" }, counted: true },
     { id: 911, at: at(95), direction: "out", amount: 412.75, currency: "SAR", account: { id: "a1", name: "Current" }, description: "Panda", category: { id: "groceries", name: "Groceries", name_ar: "بقالة" }, counted: true },
@@ -56,13 +59,18 @@ const ORG = {
     { type: "deadline", date: day(23), sender: "Absher", task: "Renew driving licence", amount: null },
     { type: "loan_payment", date: day(27), loan: { id: "l2", name: "Personal finance" }, amount: 1350 } ] }),
   feed: () => ({ data: [
-    { id: 912, at: at(14), type: "transaction", sender: "AlRajhi", amount: { value: 86.5, currency: "SAR", direction: "out" }, place: "Starbucks" },
-    { id: 913, at: at(12), type: "passcode", sender: "Absher" },
-    { id: 914, at: at(5), type: "bill", sender: "STC", text: "فاتورتك بمبلغ 230 ريال" } ] }),
+    { id: 880, at: at(300), type: "advert", sender: "Jarir", text: "خصم 20٪ على الأجهزة اللوحية هذا الأسبوع" },
+    { id: 895, at: at(240), type: "passcode", sender: "AlRajhi", code: "482913", text: "رمز التحقق لعملية الشراء: 482913. لا تشاركه مع أحد." },
+    { id: 905, at: at(180), type: "transaction", sender: "SNB", amount: { value: 1500, currency: "SAR", direction: "in" }, place: "Transfer from Ahmed", text: "حوالة واردة 1500 ريال" },
+    { id: 908, at: at(120), type: "deadline", sender: "Absher", deadline: "2026-12-20", text: "تذكير: تجديد رخصة القيادة قبل 2026-12-20" },
+    { id: 910, at: at(60), type: "passcode", sender: "Absher", code: "7731", text: "Your Absher verification code is 7731" },
+    { id: 912, at: at(14), type: "transaction", sender: "AlRajhi", amount: { value: 86.5, currency: "SAR", direction: "out" }, place: "Starbucks", text: "شراء عبر نقاط البيع 86.50 ريال" },
+    { id: 913, at: at(12), type: "passcode", sender: "Nafath", code: "55", text: "Nafath: choose number 55 in the app" },
+    { id: 914, at: at(5), type: "bill", sender: "STC", text: "فاتورتك بمبلغ 230 ريال مستحقة" } ] }),
 };
 ORG.accounts = () => {
   const data = [];
-  ORG.banks().data.forEach((b) => b.accounts.forEach((a) => data.push(Object.assign({}, a, { balance: a.is_credit_card ? a.balance : jitter(a.balance, 0.01), bank: { id: b.id, name: b.name } }))));
+  ORG.banks().data.forEach((b) => b.accounts.forEach((a) => data.push(Object.assign({}, a, { balance: a.is_credit_card || a.balance === null ? a.balance : jitter(a.balance, 0.01), bank: { id: b.id, name: b.name } }))));
   return { data, meta: { count: data.length } };
 };
 ORG.summary = ((base) => () => { const r = base(); r.data.net = Math.round((r.data.money_in - r.data.money_out) * 100) / 100; return r; })(ORG.summary);
@@ -110,11 +118,13 @@ MEALS.summary = () => {
     inventory: { inStock: inv.inStock.length, outOfStock: inv.outOfStock.length }, leader: s.points[0] };
 };
 
-export function mockAnswer(source, endpoint) {
+export function mockAnswer(source, endpoint, params) {
   if (source === "organizer") {
     const fn = ORG[endpoint];
     if (!fn) return null;
     const out = fn();
+    const acc = params && params.get ? params.get("account") : null;
+    if (endpoint === "transactions" && acc) out.data = out.data.filter((t) => t.account && t.account.id === acc);
     out.meta = Object.assign({}, out.meta || {}, { generated_at: now() });
     return out;
   }

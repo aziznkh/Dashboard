@@ -29,13 +29,15 @@ export const SOURCES = {
       feed: ["limit", "since_id"],
       me: [],
     },
-    check(endpoint, params) {
-      if (endpoint === "messages" && params.get("kind") === "passcode") return "Passcodes are not shown on the dashboard.";
+    check(endpoint, params, opts) {
+      if (endpoint === "messages" && params.get("kind") === "passcode" && !(opts && opts.showPasscodes)) return "Passcodes are hidden on this dashboard. A manager can show them in Settings.";
       return null;
     },
-    sanitize(endpoint, body) {
+    sanitize(endpoint, body, opts) {
       if (!body || typeof body !== "object") return body;
       if (endpoint === "me" && body.data && body.data.account) delete body.data.account.email;
+      // The tenant chose to show passcodes on its screens (Settings, manager only).
+      if (opts && opts.showPasscodes) return body;
       if (endpoint === "messages" && Array.isArray(body.data)) {
         body.data = body.data.filter((m) => m.kind !== "passcode");
       }

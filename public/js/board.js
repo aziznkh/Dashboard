@@ -1,7 +1,7 @@
 // A tenant's board: the grid of widgets, each refreshing on its own schedule, plus edit mode
 // (manager only) and the tenant's settings.
 
-import { h, clear, icon, iconButton, api, ApiError, ago, intervalLabel, INTERVALS, toast, modal, field, select, button, scalarPaths } from "./core.js";
+import { h, clear, icon, iconButton, api, ApiError, ago, intervalLabel, INTERVALS, toast, modal, field, select, button, scalarPaths, setForcedDir, forgetDashboard } from "./core.js";
 import { CATALOG, starterLayout, newWidget, dataUrl } from "./widgets.js";
 
 const SOURCE_LABEL = { organizer: "Organizer", meals: "Family meals" };
@@ -54,7 +54,8 @@ class Runner {
 
   build() {
     const w = this.w;
-    this.body = h("div", { class: "card-body" });
+    this.body = h("div", { class: "card-body" + (w.align && w.align !== "auto" ? " align-" + w.align : "") });
+    if (w.dir === "rtl" || w.dir === "ltr") this.body.setAttribute("dir", w.dir);
     this.updated = h("span", { class: "updated" });
     this.dot = h("span", { class: "dot", "aria-hidden": "true" });
     this.progress = h("div", { class: "card-progress" }, h("div"));
@@ -66,6 +67,12 @@ class Runner {
     }
     if (this.board.editing) {
       tools.appendChild(iconButton("gear", "Widget settings", () => this.board.editWidget(w)));
+      tools.appendChild(
+        iconButton(w.fit === "fixed" ? "lock" : "unlock", w.fit === "fixed" ? "Locked to its size. Click to let it stretch down" : "Stretches to fit. Click to lock it to its size", () => {
+          w.fit = w.fit === "fixed" ? "grow" : "fixed";
+          this.board.changed();
+        }, w.fit === "fixed" ? "active" : "")
+      );
       tools.appendChild(iconButton("left", "Move earlier", () => this.board.move(w, -1)));
       tools.appendChild(iconButton("right", "Move later", () => this.board.move(w, 1)));
       tools.appendChild(iconButton("trash", "Remove", () => this.board.remove(w), "danger"));
@@ -73,10 +80,20 @@ class Runner {
     const src = this.def ? (this.def.custom ? SOURCE_LABEL[w.source] : this.def.source ? SOURCE_LABEL[this.def.source] : null) : null;
     this.el = h(
       "article",
-      { class: "card", style: { gridColumn: "span " + Math.max(1, Math.min(4, w.w || 1)), gridRow: "span " + Math.max(1, Math.min(3, w.h || 1)) }, "data-size": (w.w || 1) + "x" + (w.h || 1) },
+      {
+        class: "card " + (w.fit === "fixed" ? "size-fixed" : "size-grow"),
+        style: { gridColumn: "span " + Math.max(1, Math.min(4, w.w || 1)), gridRow: "span " + Math.max(1, Math.min(3, w.h || 1)), "--rows": String(Math.max(1, Math.min(3, w.h || 1))) },
+        "data-size": (w.w || 1) + "x" + (w.h || 1),
+        "data-wid": w.id,
+      },
       h(
         "header",
-        { class: "card-head" },
+        {
+          class: "card-head",
+          // In edit mode the header is the handle: press and drag to move the widget.
+          onpointerdown: this.board.editing ? (e) => this.board.startDrag(this, e) : null,
+        },
+        this.board.editing ? h("span", { class: "drag-handle", title: "Drag to move", "aria-hidden": "true" }, icon("grip")) : null,
         h("h3", { class: "card-title", dir: "auto", text: this.title() }),
         src ? h("span", { class: "card-src", text: src }) : null,
         h("div", { class: "card-status" }, this.dot, this.updated),
@@ -144,7 +161,12 @@ class Runner {
     }
     this.el.classList.add("loading");
     try {
-      const data = await fetchShared(url, force);
+      const extraUrls = this.def.extra ? this.def.extra(this.w) : [];
+      const all = await Promise.all(
+        [fetchShared(url, force)].concat(extraUrls.map((u) => fetchShared(u, force).catch((e) => ({ error: e.message }))))
+      );
+      // Shared answers are never changed in place; the extras ride on a copy.
+      const data = extraUrls.length ? Object.assign({}, all[0], { extra: all.slice(1) }) : all[0];
       this.failures = 0;
       this.lastOk = Date.now();
       this.lastData = data;
@@ -171,6 +193,7 @@ class Runner {
     this.cleanup = null;
     const err = this.body.querySelector(".card-error");
     clear(this.body);
+    setForcedDir(this.w.dir);
     try {
       const out = this.def.render(this.body, data, this.w, this.def);
       if (typeof out === "function") this.cleanup = out;
@@ -178,6 +201,7 @@ class Runner {
       console.error(e);
       clear(this.body).appendChild(h("div", { class: "empty" }, "Couldn't draw this data."));
     }
+    setForcedDir(null);
     if (err) err.remove();
     this.el.classList.remove("stale-data");
   }
@@ -358,7 +382,7 @@ export class Board {
       right.appendChild(iconButton("edit", "Edit this board", () => this.setEditing(true)));
     }
 
-    const bar = h("header", { class: "topbar" }, h("div", { class: "bar-left" }, boardPicker, h("span", { class: "tenant-name", dir: "auto", text: this.tenant.name })), right);
+    const bar = h("header", { class: "topbar" }, h("div", { class: "bar-left" }, boardPicker, h("span", { class: "tenant-name", dir: "auto", text: this.tenant.name }), h("a", { class: "tenant-code", href: "/open", title: "Switch dashboard", text: "/t/" + this.tenant.id })), right);
 
     const cols = Math.max(1, Math.min(6, Number(this.layout().columns) || 4));
     this.grid = h("main", { class: "grid", style: { "--cols": String(cols) } });
@@ -463,6 +487,64 @@ export class Board {
     }
   }
 
+  /** Drag a widget by its header (mouse, touch or pen) and drop it before or after another. */
+  startDrag(runner, e) {
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.target.closest("button, select, input, a")) return;
+    e.preventDefault();
+    const card = runner.el;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startScroll = window.scrollY;
+    let target = null;
+    let after = false;
+    let moved = false;
+    const marks = () => this.grid.querySelectorAll(".drop-before, .drop-after").forEach((c) => c.classList.remove("drop-before", "drop-after"));
+    const onMove = (ev) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.abs(dx) + Math.abs(dy) < 6) return;
+      if (!moved) {
+        moved = true;
+        card.classList.add("dragging");
+        document.body.classList.add("drag-active");
+      }
+      // Scroll when the pointer nears the top or bottom edge.
+      if (ev.clientY < 70) window.scrollBy(0, -18);
+      else if (ev.clientY > window.innerHeight - 70) window.scrollBy(0, 18);
+      card.style.transform = "translate(" + dx + "px, " + (dy + window.scrollY - startScroll) + "px)";
+      marks();
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const t = under && under.closest ? under.closest(".card") : null;
+      if (t && t !== card && this.grid.contains(t)) {
+        const r = t.getBoundingClientRect();
+        // The board fills row by row, left to right: the right half of a widget means "after it".
+        after = ev.clientX > r.left + r.width / 2;
+        t.classList.add(after ? "drop-after" : "drop-before");
+        target = t;
+      } else target = null;
+    };
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      card.style.transform = "";
+      card.classList.remove("dragging");
+      document.body.classList.remove("drag-active");
+      marks();
+      if (!moved || !target) return;
+      const list = this.layout().widgets;
+      const tw = list.filter((x) => x.id === target.getAttribute("data-wid"))[0];
+      if (!tw || tw === runner.w) return;
+      list.splice(list.indexOf(runner.w), 1);
+      list.splice(list.indexOf(tw) + (after ? 1 : 0), 0, runner.w);
+      this.changed();
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  }
+
   move(w, delta) {
     const list = this.layout().widgets;
     const i = list.indexOf(w);
@@ -527,7 +609,23 @@ export class Board {
     const refresh = select(INTERVALS.map((s) => ({ value: s, label: intervalLabel(s) })), draft.refresh || 0);
     const width = select([1, 2, 3, 4].map((n) => ({ value: n, label: n + (n === 1 ? " column" : " columns") })), draft.w);
     const height = select([1, 2, 3].map((n) => ({ value: n, label: n + (n === 1 ? " row" : " rows") })), draft.h);
-    m.body.appendChild(h("div", { class: "form-grid" }, field("Title", title, "Leave empty for the default."), def.local ? null : field("Refresh every", refresh), field("Width", width), field("Height", height)));
+    m.body.appendChild(h("div", { class: "form-grid" }, field("Title", title, "Leave empty for the default."), def.local ? null : field("Refresh every", refresh), field("Columns", width), field("Rows", height)));
+    const dirSel = select(
+      [{ value: "auto", label: "Automatic: Arabic right-to-left, English left-to-right" }, { value: "rtl", label: "Right to left" }, { value: "ltr", label: "Left to right" }],
+      draft.dir || "auto"
+    );
+    const alignSel = select(
+      [{ value: "auto", label: "Follow the text direction" }, { value: "left", label: "Left" }, { value: "center", label: "Centre" }, { value: "right", label: "Right" }],
+      draft.align || "auto"
+    );
+    const fitSel = select(
+      [{ value: "grow", label: "Stretch down to fit its content" }, { value: "fixed", label: "Locked to its rows and columns (content scrolls inside)" }],
+      draft.fit || "grow"
+    );
+    m.body.appendChild(h("h3", { class: "section-title", text: "Layout" }));
+    m.body.appendChild(
+      h("div", { class: "form-grid" }, field("Height behaviour", fitSel), field("Text direction", dirSel, "Automatic decides line by line from the text itself."), field("Alignment", alignSel))
+    );
 
     const controls = {};
     let customBox = null;
@@ -599,7 +697,7 @@ export class Board {
         }
         if (p.type === "remote") {
           c = this.remoteSelect(p, v);
-          controls[p.name] = { p, c: c.select, names: c.names };
+          controls[p.name] = { p, c: c.select, names: c.names, meta: c.meta };
           grid.appendChild(field(p.label, c.el));
           return;
         }
@@ -607,7 +705,7 @@ export class Board {
         else if (p.type === "number") c = h("input", { type: "number", min: p.min, max: p.max, value: v });
         else c = h("input", { type: "text", value: v || "" });
         controls[p.name] = { p, c };
-        grid.appendChild(field(p.label, c));
+        grid.appendChild(field(p.label, c, p.hint));
       });
       m.body.appendChild(grid);
     }
@@ -632,6 +730,9 @@ export class Board {
           w.refresh = Number(refresh.value) || 0;
           w.w = Number(width.value);
           w.h = Number(height.value);
+          w.dir = dirSel.value;
+          w.fit = fitSel.value;
+          w.align = alignSel.value;
           w.params = w.params || {};
           Object.keys(controls).forEach((k) => {
             const x = controls[k];
@@ -647,6 +748,7 @@ export class Board {
             w.params[k] = v;
             // A drop-down filled from live data also names the card (e.g. the account's name).
             if (x.p.type === "remote" && def.titleParam) w.params[def.titleParam] = x.names[v] || w.params[def.titleParam] || "";
+            if (x.p.type === "remote" && x.meta && x.meta[v]) Object.assign(w.params, x.meta[v]);
           });
           if (fieldBoxes) w.fields = fieldBoxes.filter((b) => b.checked).map((b) => b.value);
           if (customBox) {
@@ -711,6 +813,7 @@ export class Board {
   remoteSelect(p, value) {
     const sel = h("select", { "aria-label": p.label });
     const names = {};
+    const meta = {};
     const status = h("span", { class: "muted" });
     const fill = async () => {
       clear(sel).appendChild(h("option", { value: value || "" }, "Loading…"));
@@ -719,11 +822,19 @@ export class Board {
         const opts = p.options(await api(p.endpoint));
         clear(sel);
         sel.appendChild(h("option", { value: "" }, opts.length ? "Choose…" : "Nothing to choose from"));
+        const groups = {};
         opts.forEach((o) => {
           names[o.value] = o.name || o.label;
+          if (o.extra) meta[o.value] = o.extra;
           const opt = h("option", { value: String(o.value) }, o.label);
           if (String(o.value) === String(value)) opt.selected = true;
-          sel.appendChild(opt);
+          if (o.group) {
+            if (!groups[o.group]) {
+              groups[o.group] = h("optgroup", { label: o.group });
+              sel.appendChild(groups[o.group]);
+            }
+            groups[o.group].appendChild(opt);
+          } else sel.appendChild(opt);
         });
         if (value && !opts.some((o) => String(o.value) === String(value))) status.textContent = "The saved choice is no longer in the list.";
       } catch (e) {
@@ -732,7 +843,7 @@ export class Board {
       }
     };
     fill();
-    return { el: h("div", null, h("div", { class: "select-row" }, sel, iconButton("refresh", "Reload the list", fill)), status), select: sel, names };
+    return { el: h("div", null, h("div", { class: "select-row" }, sel, iconButton("refresh", "Reload the list", fill)), status), select: sel, names, meta };
   }
 
   boardSettings() {
@@ -850,6 +961,29 @@ export class Board {
         );
       });
 
+      const otp = h("input", { type: "checkbox" });
+      otp.checked = Boolean(this.tenant.showPasscodes);
+      otp.addEventListener("change", async () => {
+        if (otp.checked && !confirm("Show one-time passcodes (codes and message text) on every screen of this dashboard? Anyone who can see the screen can read them.")) {
+          otp.checked = false;
+          return;
+        }
+        try {
+          const r = await api("/api/settings", { method: "PUT", body: { showPasscodes: otp.checked } });
+          this.tenant = r.tenant;
+          toast(otp.checked ? "Passcodes are now shown on screens" : "Passcodes are hidden again");
+          this.refreshAll();
+        } catch (e) {
+          toast(e.message, "warn");
+          otp.checked = !otp.checked;
+        }
+      });
+      m.body.appendChild(h("h3", { class: "section-title", text: "Privacy" }));
+      m.body.appendChild(h("label", { class: "check" }, otp, "Show one-time passcodes on screens"));
+      m.body.appendChild(
+        h("p", { class: "muted", text: "Off by default: screens show that a passcode arrived, not the code. When on, the Live feed and Messages widgets show passcode messages in full. The Organizer only sends the code if its API key was created with “include passcodes”." })
+      );
+
       const pin1 = h("input", { type: "password", inputmode: "numeric", pattern: "\\d*", maxlength: "8", placeholder: "4–8 digits" });
       const pin2 = h("input", { type: "password", inputmode: "numeric", pattern: "\\d*", maxlength: "8", placeholder: "Again" });
       m.body.appendChild(h("h3", { class: "section-title", text: "Screen PIN" }));
@@ -875,6 +1009,7 @@ export class Board {
 
       m.foot.appendChild(button("Sign this screen out", async () => {
         await api("/api/logout", { method: "POST" });
+        forgetDashboard(this.tenant.id);
         m.close();
         this.signedOut();
       }, "danger", "logout"));

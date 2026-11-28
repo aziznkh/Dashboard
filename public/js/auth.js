@@ -1,6 +1,6 @@
 // The PIN screen (big keypad for touch screens and TV remotes), the landing page and sign-up.
 
-import { h, clear, icon, api, button, field, toast } from "./core.js";
+import { h, clear, icon, iconButton, api, button, field, toast, recentDashboards, forgetDashboard } from "./core.js";
 
 /** Ask for a tenant's PIN; resolves once signed in. */
 export function pinScreen(root, tenant, config, onDone) {
@@ -66,26 +66,46 @@ export function pinScreen(root, tenant, config, onDone) {
     h(
       "div",
       { class: "pin-screen" },
-      h("div", { class: "pin-box" }, h("div", { class: "pin-lock" }, icon("lock")), h("h1", { dir: "auto", text: tenant.name }), h("p", { class: "muted", text: "Enter the PIN to open this dashboard" }), dots, msg, pad),
-      h("div", { class: "pin-foot" }, h("a", { href: "/open", text: "Open a different dashboard" }), config.signup ? h("a", { href: "/signup", text: "Create your own dashboard" }) : null)
+      h("div", { class: "pin-box" }, h("div", { class: "pin-lock" }, icon("lock")), h("h1", { dir: "auto", text: tenant.name }), h("p", { class: "muted", text: "Enter the PIN to open this dashboard" }), h("p", { class: "pin-code", text: location.host + "/t/" + tenant.id }), dots, msg, pad),
+      h("div", { class: "pin-foot" }, h("a", { href: "/open", text: "Switch dashboard" }), config.signup ? h("a", { href: "/signup", text: "Create your own dashboard" }) : null)
     )
   );
   setTimeout(() => pad.querySelector(".pin-key").focus(), 50);
 }
 
-/** When "/" has no dashboard to show: open one by address, or create one. */
+/** The dashboard picker: dashboards opened on this screen, or any dashboard by its code. */
 export function landing(root, config, message) {
   clear(root);
   document.documentElement.setAttribute("data-theme", "dark");
   document.title = "Home Dashboard";
-  const input = h("input", { type: "text", placeholder: "your-dashboard", autocapitalize: "off", spellcheck: "false" });
-  const go = () => {
-    const id = input.value.trim().toLowerCase();
-    if (id) location.href = "/t/" + encodeURIComponent(id);
+  const input = h("input", { type: "text", placeholder: "e.g. home", autocapitalize: "off", autocomplete: "off", spellcheck: "false", "aria-label": "Dashboard code" });
+  const open = (id) => {
+    const code = String(id || "").trim().toLowerCase().replace(/^.*\/t\//, "").replace(/[^a-z0-9-]/g, "");
+    if (code) location.href = "/t/" + encodeURIComponent(code);
   };
   input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") go();
+    if (e.key === "Enter") open(input.value);
   });
+  const recent = recentDashboards();
+  const list = h("div", { class: "recent-list" });
+  const drawRecent = () => {
+    clear(list);
+    recentDashboards().forEach((d) => {
+      list.appendChild(
+        h(
+          "div",
+          { class: "recent-item" },
+          h("button", { type: "button", class: "recent-open", onclick: () => open(d.id) }, h("strong", { dir: "auto", text: d.name }), h("span", { class: "muted", text: location.host + "/t/" + d.id })),
+          iconButton("close", "Forget on this screen", () => {
+            forgetDashboard(d.id);
+            drawRecent();
+          })
+        )
+      );
+    });
+    list.style.display = list.firstChild ? "" : "none";
+  };
+  drawRecent();
   root.appendChild(
     h(
       "div",
@@ -95,13 +115,16 @@ export function landing(root, config, message) {
         { class: "panel" },
         h("h1", { text: "Home Dashboard" }),
         message ? h("p", { class: "form-error", text: message }) : null,
-        h("p", { class: "muted", text: "A wall screen for your family's finances and meals. Open your dashboard by its address." }),
-        field("Dashboard address", h("div", { class: "inline" }, h("span", { class: "prefix", text: location.host + "/t/" }), input)),
-        h("div", { class: "actions" }, button("Open", go, "primary"), config.signup ? h("a", { class: "btn", href: "/signup" }, "Create a dashboard") : null)
+        recent.length ? h("h3", { class: "section-title", text: "On this screen" }) : null,
+        list,
+        h("h3", { class: "section-title", text: recent.length ? "Another dashboard" : "Open your dashboard" }),
+        h("p", { class: "muted", text: "Type your dashboard's code (the part after /t/ in its address). This screen remembers it: next time it opens straight to your dashboard, asking only for the PIN." }),
+        h("div", { class: "inline" }, h("span", { class: "prefix", text: location.host + "/t/" }), input, button("Open", () => open(input.value), "primary")),
+        config.signup ? h("p", { class: "muted small-gap" }, "No dashboard yet? ", h("a", { href: "/signup", text: "Create one" }), ".") : null
       )
     )
   );
-  input.focus();
+  if (!recent.length) input.focus();
 }
 
 export function signup(root, config) {

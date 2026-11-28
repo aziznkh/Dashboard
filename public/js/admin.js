@@ -114,7 +114,7 @@ async function draw(root, o) {
         { class: "admin-section" },
         h("div", { class: "tiles" },
           h("div", { class: "tile" }, h("div", { class: "tile-label", text: "Dashboards" }), h("div", { class: "tile-value", text: String(o.tenants.length) })),
-          h("div", { class: "tile" }, h("div", { class: "tile-label", text: "Default at /" }), h("div", { class: "tile-value", text: o.defaultTenant })),
+          h("div", { class: "tile" }, h("div", { class: "tile-label", text: "Owner dashboard" }), h("div", { class: "tile-value", text: o.defaultTenant })),
           h("div", { class: "tile" }, h("div", { class: "tile-label", text: "Sign-up" }), h("div", { class: "tile-value", text: o.signup }), signupToggle),
           h("div", { class: "tile" + (o.locks.length ? " tone-warning" : "") }, h("div", { class: "tile-label", text: "Active lock-outs" }), h("div", { class: "tile-value", text: String(o.locks.length) }), o.locks.length ? h("div", { class: "tile-sub", text: o.locks.map((l) => l.key).join(", ") }) : null)
         )

@@ -7,8 +7,14 @@ messages) and **Family Meals** (meals, shopping, pantry, votes, scores), plus li
 [Open-Meteo](https://open-meteo.com), which needs no key. Open it once with a PIN, and it keeps
 showing and refreshing what you put on it.
 
-- **PIN only on screens.** A TV or tablet enters the PIN once and stays signed in. Changing the PIN
-  signs every screen out.
+- **Your dashboard's address.** Every dashboard has a short code, e.g. `home` →
+  `homedash.otp1.app/t/home` (or `homedash.otp1.app/home`). The site's front page is the picker:
+  type a code there, or open the address directly.
+- **PIN only on screens, and the screen keeps its dashboard.** A TV or tablet enters the PIN once
+  and stays signed in. It also remembers which dashboard it shows: if the session ever ends,
+  opening the site goes straight back to that dashboard's PIN screen, never asking for the code
+  again. Changing the PIN signs every screen out. "Sign this screen out" makes the screen forget
+  the dashboard.
 - **Pick what you see.** Add widgets from a catalog of 26 and size, order and configure them:
   - one per API endpoint;
   - a clock;
@@ -18,6 +24,26 @@ showing and refreshing what you put on it.
   - raw data.
 
   Summary widgets also let you choose which figures they show.
+- **Arrange freely.** In edit mode, drag a widget by its header (mouse or touch) to move it. The
+  arrow buttons do the same from a TV remote.
+
+  Each widget can be:
+  - **locked** to its rows and columns, with extra content scrolling inside;
+  - left to **stretch** down to fit its content.
+
+  The lock button in edit mode switches between the two.
+- **Arabic and English side by side.** Every line follows its own language: Arabic reads right to
+  left, English left to right. A widget's settings can force one direction and set its alignment
+  (left, centre, right).
+- **Account balance** keeps bank accounts, credit cards and investment wallets apart. It shows:
+  - your own label for the account;
+  - the bank or platform and its last digits;
+  - the balance, and where it comes from;
+  - this month's money in and out with the last movement, or, for a wallet, money put in,
+    returns, invested and taken out.
+- **Live feed with a filter.** It can show only messages containing words you choose (e.g.
+  `OTP`, a sender, a shop), only one kind (passcodes, payments, bills…), or both. It can also show
+  each message's text under its sender.
 - **Each widget is controlled separately.** Every widget has its own refresh interval
   (15 s – 1 h, or manual), plus refresh-now and pause/resume buttons and a countdown line. It
   marks itself amber when its data is stale and shows its last good data, dimmed, if a refresh
@@ -32,7 +58,7 @@ showing and refreshing what you put on it.
 | Role | How | Can |
 |---|---|---|
 | Screen | Tenant PIN (4–8 digits) | View that tenant's boards. Refresh or pause widgets on that screen. |
-| Manager | Tenant manager code (8+ characters) | Edit boards; change the tenant's API keys, PIN, manager code and name. Unlocks for 12 hours on one device. |
+| Manager | Tenant manager code (8+ characters) | Edit boards; change the tenant's API keys, PIN, manager code and name; choose whether passcodes are shown. Unlocks for 12 hours on one device. |
 | Administrator | `ADMIN_PASSWORD` at `/admin` | Create, disable or delete tenants. Reset PINs or manager codes, sign screens out, clear lock-outs, open or close sign-up. |
 | CI | `BOOTSTRAP_TOKEN` | Set a tenant's API keys (how this repo's secrets reach the `home` tenant). |
 
@@ -46,8 +72,10 @@ showing and refreshing what you put on it.
   locks the tenant for an hour. The manager code and admin password have similar limits.
 - State-changing requests must come from the site's own origin.
 - A strict Content-Security-Policy is set, and all data is inserted as text.
-- Only listed endpoints and parameters are passed upstream. One-time passcodes are never shown,
-  and the Organizer email is removed.
+- Only listed endpoints and parameters are passed upstream, and the Organizer email is removed.
+- One-time passcodes are hidden by default: screens see that a passcode arrived, not its code or
+  text. A manager can turn on **Show one-time passcodes on screens** in Settings. The Organizer
+  only sends codes if its API key was created with "include passcodes".
 
 ## Layout
 

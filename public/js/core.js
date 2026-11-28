@@ -76,7 +76,65 @@ const ICONS = {
   fog: "M4 9h16M2 13h20M5 17h14M8 5h8",
   drop: "M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z",
   wind: "M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8",
+  grip: "M9 5h.01M15 5h.01M9 12h.01M15 12h.01M9 19h.01M15 19h.01",
 };
+
+// --- dashboards this screen has opened ----------------------------------------------------
+// Kept in the browser, so "/" can go straight back to this screen's own dashboard even after
+// its session has ended (then only the PIN is asked for, never the code again).
+
+const RECENT_KEY = "hd.recent";
+
+export function recentDashboards() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || "[]");
+    return Array.isArray(list) ? list.filter((x) => x && typeof x.id === "string") : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+export function rememberDashboard(tenant) {
+  if (!tenant || !tenant.id) return;
+  const list = recentDashboards().filter((x) => x.id !== tenant.id);
+  list.unshift({ id: tenant.id, name: tenant.name || tenant.id, at: Date.now() });
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, 6)));
+  } catch (e) {}
+}
+
+export function forgetDashboard(id) {
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(recentDashboards().filter((x) => x.id !== id)));
+  } catch (e) {}
+}
+
+// --- writing direction --------------------------------------------------------------------
+
+const RTL_CHAR = /[֐-ࣿיִ-﷿ﹰ-﻿]/;
+const LTR_CHAR = /[A-Za-zÀ-ɏͰ-ϿЀ-ӿ]/;
+
+/** "rtl" or "ltr" from the first letter that has a direction (Arabic → rtl, English → ltr);
+ *  null when there is none (numbers only, empty). */
+export function textDir(text) {
+  const s = String(text === null || text === undefined ? "" : text);
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charAt(i);
+    if (RTL_CHAR.test(c)) return "rtl";
+    if (LTR_CHAR.test(c)) return "ltr";
+  }
+  return null;
+}
+
+// A widget can force one direction for everything it draws (its settings → Text direction).
+let forcedDir = null;
+export function setForcedDir(dir) {
+  forcedDir = dir === "rtl" || dir === "ltr" ? dir : null;
+}
+/** The direction a block of `text` should take: the widget's forced one, else the text's own. */
+export function dirFor(text, fallback) {
+  return forcedDir || textDir(text) || fallback || null;
+}
 
 export function icon(name, cls) {
   const ns = "http://www.w3.org/2000/svg";

@@ -1,7 +1,7 @@
 // The widget catalog: what can be put on a board, where its data comes from, which settings it
 // takes and how it draws. Every widget reads one endpoint through /api/data/<source>/<endpoint>.
 
-import { h, icon, num, money, compact, ago, shortTime, dayLabel, pick, parseTime } from "./core.js";
+import { h, icon, num, money, compact, ago, shortTime, dayLabel, pick, parseTime, dirFor } from "./core.js";
 
 const PERIODS = [
   { value: "today", label: "Today" },
@@ -17,7 +17,10 @@ const WEEKDAYS_AR = ["السبت", "الأحد", "الاثنين", "الثلاث
 
 // --- drawing helpers --------------------------------------------------------------------------
 
-const auto = (text, cls) => h("span", { class: cls || "", dir: "auto", text: text === null || text === undefined ? "" : String(text) });
+const auto = (text, cls) => {
+  const t = text === null || text === undefined ? "" : String(text);
+  return h("span", { class: cls || "", dir: dirFor(t) || "auto", text: t });
+};
 
 function empty(text) {
   return h("div", { class: "empty" }, text || "Nothing to show.");
@@ -30,7 +33,7 @@ function tiles(items) {
     items.map((t) =>
       h(
         "div",
-        { class: "tile" + (t.tone ? " tone-" + t.tone : "") },
+        { class: "tile" + (t.tone ? " tone-" + t.tone : ""), dir: dirFor(t.value, dirFor(t.label, "ltr")) },
         h("div", { class: "tile-label", text: t.label }),
         h("div", { class: "tile-value" }, t.icon ? icon(t.icon, "tile-icon") : null, auto(t.value)),
         t.sub ? h("div", { class: "tile-sub" }, auto(t.sub)) : null
@@ -43,7 +46,7 @@ function row(main, sub, right, opts) {
   opts = opts || {};
   return h(
     "li",
-    { class: "row" + (opts.cls ? " " + opts.cls : "") },
+    { class: "row" + (opts.cls ? " " + opts.cls : ""), dir: dirFor(main, dirFor(sub, "ltr")) },
     opts.lead || null,
     h("div", { class: "row-main" }, h("div", { class: "row-title" }, auto(main)), sub ? h("div", { class: "row-sub" }, auto(sub)) : null),
     right !== undefined && right !== null ? h("div", { class: "row-right" + (opts.rightCls ? " " + opts.rightCls : "") }, right instanceof Node ? right : auto(right)) : null
@@ -63,7 +66,7 @@ function bars(items, fmt, opts) {
       const pct = Math.max(0, (Number(i.value) || 0) / max) * 100;
       return h(
         "div",
-        { class: "bar-row" + (i.highlight ? " highlight" : ""), title: i.label + ": " + fmt(i.value), tabindex: "0" },
+        { class: "bar-row" + (i.highlight ? " highlight" : ""), title: i.label + ": " + fmt(i.value), tabindex: "0", dir: dirFor(i.label, "ltr") },
         h("div", { class: "bar-label" }, auto(i.label)),
         h("div", { class: "bar-track" }, h("div", { class: "bar-fill", style: { width: pct.toFixed(1) + "%" } })),
         h("div", { class: "bar-value", text: fmt(i.value) })
@@ -85,6 +88,42 @@ function badge(label, tone, iconName) {
 function dirAmount(direction, value, currency) {
   const out = direction === "out";
   return h("span", { class: "amount " + (out ? "out" : "in") }, icon(out ? "arrowOut" : "arrowIn"), (out ? "−" : "+") + money(value, currency));
+}
+
+// Bank accounts, credit cards and investment wallets are different things in the Organizer: a
+// wallet sits on an investment platform and its cash is counted forward from what you entered.
+const KIND_GROUP = { bank: "Bank accounts", credit: "Credit cards", wallet: "Investment wallets" };
+const ACCOUNT_TYPES = { current: "Current account", savings: "Savings account", prepaid: "Prepaid card", wallet: "Wallet", investment: "Investment" };
+const KIND_LABEL = {
+  bank: (a) => ACCOUNT_TYPES[a.type] || "Bank account",
+  credit: () => "Credit card",
+  wallet: () => "Investment wallet",
+};
+function accountKind(bank, a) {
+  if ((bank && bank.type === "investment_platform") || a.type === "investment" || a.type === "wallet") return "wallet";
+  if (a.is_credit_card) return "credit";
+  return "bank";
+}
+
+// Feed event kinds: how they read, and extra words a filter may match them by.
+const FEED_LABEL = { transaction: "Payment", passcode: "Passcode", declined: "Declined", security: "Security", bill: "Bill", deadline: "Deadline", advert: "Advert", needs_action: "Action", information: "Info", not_sorted_yet: "New" };
+const FEED_ALIASES = {
+  passcode: "passcode otp code verification رمز تحقق كلمة مرور",
+  transaction: "payment transaction purchase",
+  declined: "declined payment",
+  bill: "bill invoice فاتورة",
+  security: "security alert",
+};
+
+/** Lower-case, without Arabic diacritics and with one form of alef / yaa / taa marbuta. */
+function norm(text) {
+  return String(text || "")
+    .toLowerCase()
+    .replace(/[ً-ْـ]/g, "")
+    .replace(/[إأآ]/g, "ا")
+    .replace(/ى/g, "ي")
+    .replace(/ة/g, "ه")
+    .trim();
 }
 
 function picked(cfg, def) {
@@ -265,10 +304,10 @@ export const CATALOG = {
   "org.account": {
     group: "Organizer",
     source: "organizer",
-    endpoint: "accounts",
+    endpoint: "banks",
     title: "Account balance",
-    description: "One account or card you pick from a list, shown as a big balance.",
-    size: [1, 1],
+    description: "One bank account, credit card or investment wallet you pick from a list: its balance under your own label, and this month's activity.",
+    size: [1, 2],
     refresh: 600,
     configure: true,
     titleParam: "accountName",
@@ -278,34 +317,115 @@ export const CATALOG = {
         label: "Account",
         type: "remote",
         local: true,
-        endpoint: "/api/data/organizer/accounts",
-        // Each account becomes one entry of the drop-down list.
-        options: (res) =>
-          (res.data || []).map((a) => ({
-            value: a.id,
-            label: [a.bank ? a.bank.name : null, a.name].filter(Boolean).join(" · ") + (a.numbers && a.numbers[0] ? " (•• " + a.numbers[0].last_digits + ")" : "") + (a.is_credit_card ? " · card" : ""),
-            name: a.name,
-          })),
+        endpoint: "/api/data/organizer/banks",
+        // Grouped so bank accounts, cards and investment wallets are told apart.
+        options: (res) => {
+          const out = [];
+          (res.data || []).forEach((bank) =>
+            (bank.accounts || []).forEach((a) => {
+              const kind = accountKind(bank, a);
+              out.push({
+                value: a.id,
+                group: KIND_GROUP[kind],
+                label: a.name + " — " + bank.name + (a.numbers && a.numbers[0] ? " (•• " + a.numbers[0].last_digits + ")" : "") + (a.usage === "business" ? " · business" : ""),
+                name: a.name,
+                extra: { accountKind: kind },
+              });
+            })
+          );
+          const order = [KIND_GROUP.bank, KIND_GROUP.credit, KIND_GROUP.wallet];
+          return out.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group));
+        },
       },
     ],
+    /** This month's movements for a bank account or card; the wallet's figures for a wallet. */
+    extra(w) {
+      const id = w.params && w.params.account;
+      if (!id) return [];
+      if (w.params.accountKind === "wallet") return ["/api/data/organizer/investments?period=month"];
+      return ["/api/data/organizer/transactions?period=month&limit=500&account=" + encodeURIComponent(id)];
+    },
     render(el, res, cfg) {
       const id = cfg.params.account;
       if (!id) return el.appendChild(empty("Pick an account in this widget's settings."));
-      const a = (res.data || []).filter((x) => String(x.id) === String(id))[0];
-      if (!a) return el.appendChild(empty("That account isn't in the Organizer any more. Pick another in settings."));
-      const sub = [a.bank ? a.bank.name : null, a.numbers && a.numbers[0] ? "•• " + a.numbers[0].last_digits : null].filter(Boolean).join(" · ");
-      const source = a.balance_source === "stated_by_bank" ? "As stated by the bank" : a.balance_source === "counted_from_your_entry" ? "Counted from your entries" : null;
-      el.appendChild(
-        h(
-          "div",
-          { class: "big-value" },
-          h("div", { class: "big-label", text: a.is_credit_card ? "Available credit" : "Balance" }),
-          h("div", { class: "big-num" + (Number(a.balance) < 0 ? " negative" : "") }, auto(a.balance === null ? "—" : money(a.balance, a.currency))),
-          h("div", { class: "big-label" }, auto(sub)),
-          a.is_credit_card && a.left_to_pay_on_statement ? h("div", { class: "big-extra" }, badge(money(a.left_to_pay_on_statement, a.currency) + " to pay", "serious", "alert")) : null,
-          source || a.balance_note ? h("div", { class: "foot-note", title: a.balance_note || "", text: source || a.balance_note }) : null
-        )
+      let a = null;
+      let bank = null;
+      (res.data || []).forEach((b) =>
+        (b.accounts || []).forEach((x) => {
+          if (String(x.id) === String(id)) {
+            a = x;
+            bank = b;
+          }
+        })
       );
+      if (!a) return el.appendChild(empty("That account isn't in the Organizer any more. Pick another in settings."));
+      const kind = accountKind(bank, a);
+      const extra = (res.extra && res.extra[0]) || null;
+      const cur = a.currency || "SAR";
+      const digits = a.numbers && a.numbers[0] ? "•• " + a.numbers[0].last_digits : null;
+
+      // What it is: its type, and business accounts marked as such.
+      el.appendChild(h("div", { class: "acct-tags" }, badge(KIND_LABEL[kind](a), "neutral"), a.usage === "business" ? badge("Business", "warning") : null));
+      // Your own label, then the bank or platform and the number it answers to.
+      el.appendChild(h("div", { class: "acct-name", dir: dirFor(a.name, "ltr") }, auto(a.name)));
+      el.appendChild(h("div", { class: "big-label" }, auto([bank ? bank.name : null, digits].filter(Boolean).join(" · "))));
+
+      const caption = kind === "credit" ? "Available credit" : kind === "wallet" ? "Cash in the wallet" : "Balance";
+      el.appendChild(h("div", { class: "big-label acct-caption", text: caption }));
+      if (a.balance === null || a.balance === undefined) {
+        el.appendChild(h("div", { class: "big-num muted", text: "No balance yet" }));
+        el.appendChild(
+          h("div", {
+            class: "foot-note",
+            text: kind === "wallet"
+              ? "Enter the wallet's cash in the Organizer and it is counted forward from there."
+              : "The Organizer shows a balance once a bank SMS states one, or after you enter an opening balance for this account.",
+          })
+        );
+      } else {
+        el.appendChild(h("div", { class: "big-num" + (Number(a.balance) < 0 ? " negative" : "") }, auto(money(a.balance, cur))));
+      }
+      if (kind === "credit" && a.left_to_pay_on_statement) el.appendChild(h("div", { class: "big-extra" }, badge(money(a.left_to_pay_on_statement, cur) + " left to pay", "serious", "alert")));
+
+      // This month.
+      if (extra && extra.error) {
+        el.appendChild(h("div", { class: "foot-note", text: "This month's activity couldn't load: " + extra.error }));
+      } else if (extra && kind === "wallet") {
+        const wlt = (extra.data || []).filter((x) => String(x.id) === String(id))[0];
+        if (wlt && wlt.in_period) {
+          const p = wlt.in_period;
+          el.appendChild(h("div", { class: "section-title", text: "This month" }));
+          el.appendChild(
+            list([
+              row("Put in", null, money(p.put_in, cur), { rightCls: "num" }),
+              row("Returns", null, money(p.returns, cur), { rightCls: "num" }),
+              row("Invested", null, money(p.invested, cur), { rightCls: "num" }),
+              row("Taken out", null, money(p.taken_out, cur), { rightCls: "num" }),
+            ])
+          );
+        }
+      } else if (extra) {
+        const moves = (extra.data || []).filter((t) => t.not_counted_because !== "declined");
+        let inn = 0;
+        let out = 0;
+        moves.forEach((t) => {
+          if (t.direction === "in") inn += Number(t.amount) || 0;
+          else out += Number(t.amount) || 0;
+        });
+        el.appendChild(h("div", { class: "section-title", text: "This month" }));
+        el.appendChild(
+          h(
+            "div",
+            { class: "acct-flow" },
+            h("span", { class: "amount in" }, icon("arrowIn"), "+" + money(inn, cur, { compact: true })),
+            h("span", { class: "amount out" }, icon("arrowOut"), "−" + money(out, cur, { compact: true })),
+            h("span", { class: "muted", text: moves.length + " movement" + (moves.length === 1 ? "" : "s") })
+          )
+        );
+        if (moves[0]) el.appendChild(list([row(moves[0].description || "—", "Last · " + ago(moves[0].at), dirAmount(moves[0].direction, moves[0].amount, moves[0].currency))]));
+      }
+      const source = a.balance_source === "stated_by_bank" ? "As your bank last stated it" : a.balance_source === "counted_from_your_entry" ? "Counted from the figure you entered" : null;
+      if (a.balance !== null && a.balance !== undefined && (source || a.balance_note)) el.appendChild(h("div", { class: "foot-note", title: a.balance_note || "", text: a.balance_note || source }));
     },
   },
   "org.transactions": {
@@ -469,23 +589,77 @@ export const CATALOG = {
     source: "organizer",
     endpoint: "feed",
     title: "Live feed",
-    description: "The newest events as they arrive: transactions, bills, alerts.",
+    description: "The newest SMS events as they arrive. Optionally only those matching words you choose (e.g. OTP, a sender, a shop) or one kind of message.",
     size: [2, 2],
     refresh: 60,
-    params: [LIMIT(10, 50)],
-    render(el, res) {
-      const items = (res.data || []).slice().reverse();
-      if (!items.length) return el.appendChild(empty("No events yet."));
-      const label = { transaction: "Payment", passcode: "Passcode", declined: "Declined", security: "Security", bill: "Bill", deadline: "Deadline", advert: "Advert", needs_action: "Action", information: "Info" };
+    params: [
+      { name: "filter", label: "Only messages containing (optional)", type: "text", default: "", local: true, hint: "Words or senders, separated by commas; any one matches. Empty shows everything. \"OTP\" also finds passcode messages." },
+      {
+        name: "kind",
+        label: "Only this kind (optional)",
+        type: "select",
+        local: true,
+        options: [
+          { value: "", label: "Every kind" },
+          { value: "passcode", label: "Passcodes (OTP)" },
+          { value: "transaction", label: "Payments" },
+          { value: "declined", label: "Declined payments" },
+          { value: "bill", label: "Bills" },
+          { value: "deadline", label: "Deadlines" },
+          { value: "security", label: "Security alerts" },
+          { value: "needs_action", label: "Needs action" },
+          { value: "information", label: "Information" },
+          { value: "advert", label: "Adverts" },
+        ],
+        default: "",
+      },
+      { name: "text", label: "Show the message text", type: "select", local: true, options: [{ value: "yes", label: "Yes, under the sender" }, { value: "no", label: "No, one line each" }], default: "no" },
+      Object.assign(LIMIT(10, 50), { local: true, label: "How many to show" }),
+    ],
+    /** With a filter, look further back so enough matches are found. */
+    query(w) {
+      const p = w.params || {};
+      const filtering = (p.filter && String(p.filter).trim()) || p.kind;
+      return { limit: filtering ? 300 : Math.max(10, Number(p.limit) || 10) };
+    },
+    render(el, res, cfg) {
+      const p = cfg.params || {};
+      const words = String(p.filter || "").split(/[,،]/).map(norm).filter(Boolean);
+      const limit = Number(p.limit) || 10;
+      const withText = p.text === "yes";
+      let items = (res.data || []).slice().reverse();
+      if (p.kind) items = items.filter((e) => e.type === p.kind);
+      if (words.length) {
+        items = items.filter((e) => {
+          const hay = norm([e.sender, e.text, e.place, e.category, FEED_ALIASES[e.type] || e.type].filter(Boolean).join(" "));
+          return words.some((w) => hay.indexOf(w) >= 0);
+        });
+      }
+      const total = items.length;
+      items = items.slice(0, limit);
+      if (words.length || p.kind) {
+        const what = [p.kind ? FEED_LABEL[p.kind] || p.kind : null, words.length ? "“" + String(p.filter).trim() + "”" : null].filter(Boolean).join(" · ");
+        el.appendChild(h("div", { class: "filter-note" }, icon("check"), h("span", { dir: "auto", text: "Only " + what + " · " + total + " found" })));
+      }
+      if (!items.length) return el.appendChild(empty(words.length || p.kind ? "No recent message matches this filter." : "No events yet."));
       el.appendChild(
         list(
-          items.map((e) =>
-            row(
-              e.place || (e.type === "passcode" ? "Passcode received" : e.text) || e.sender,
-              [label[e.type] || e.type, e.sender, ago(e.at)].filter(Boolean).join(" · "),
-              e.amount ? dirAmount(e.amount.direction, e.amount.value, e.amount.currency) : null
-            )
-          )
+          items.map((e) => {
+            const right = e.amount ? dirAmount(e.amount.direction, e.amount.value, e.amount.currency) : e.code ? h("span", { class: "code-chip", text: e.code }) : null;
+            const hidden = e.type === "passcode" && !e.text;
+            if (withText) {
+              const r = row(e.sender || "—", [FEED_LABEL[e.type] || e.type, ago(e.at)].filter(Boolean).join(" · "), right, { cls: "msg" });
+              const body = hidden ? "Passcode text hidden. A manager can show passcodes in Settings." : e.text || e.place || "";
+              if (body) {
+                r.querySelector(".row-main").appendChild(h("div", { class: "row-text" + (hidden ? " muted" : ""), dir: dirFor(body, "ltr"), text: body }));
+                // An Arabic message reads right to left as a whole row: sender on the right.
+                if (!hidden) r.setAttribute("dir", dirFor(body, r.getAttribute("dir") || "ltr"));
+              }
+              return r;
+            }
+            const title = e.place || (e.type === "passcode" ? (hidden ? "Passcode received" : e.text) : e.text) || e.sender;
+            return row(title, [FEED_LABEL[e.type] || e.type, e.sender, ago(e.at)].filter(Boolean).join(" · "), right);
+          })
         )
       );
     },
@@ -553,7 +727,7 @@ export const CATALOG = {
           meals.map((m) =>
             h(
               "div",
-              { class: "meal", dir: "auto" },
+              { class: "meal", dir: dirFor(m.dish || m.slot, "ltr") },
               h("div", { class: "meal-slot" }, auto(m.slot)),
               h("div", { class: "meal-dish" }, auto(m.dish || (m.orderedOut ? "طلب من الخارج" : "—"))),
               h(
@@ -590,7 +764,7 @@ export const CATALOG = {
           { class: "table-wrap" },
           h(
             "table",
-            { class: "week", dir: "rtl" },
+            { class: "week", dir: dirFor(days[0].day, "ltr") },
             h("thead", null, h("tr", null, h("th", null, ""), slots.map((s) => h("th", null, auto(s))))),
             h(
               "tbody",
@@ -631,9 +805,9 @@ export const CATALOG = {
       el.appendChild(
         h(
           "div",
-          { class: "groups", dir: "rtl" },
+          { class: "groups" },
           Object.keys(groups).map((g) =>
-            h("section", { class: "group" }, h("div", { class: "group-head" }, auto(g, "group-title")), list(groups[g].map((i) => row(i.name, null, i.amount, { cls: i.status === "pending" ? "" : "done" }))))
+            h("section", { class: "group", dir: dirFor(g, "ltr") }, h("div", { class: "group-head" }, auto(g, "group-title")), list(groups[g].map((i) => row(i.name, null, i.amount, { cls: i.status === "pending" ? "" : "done" }))))
           )
         )
       );
@@ -652,7 +826,7 @@ export const CATALOG = {
       const inStock = d.inStock || [];
       const out = d.outOfStock || [];
       el.appendChild(tiles([{ label: "In stock", value: num(inStock.length) }, { label: "Run out", value: num(out.length), tone: out.length ? "warning" : null, icon: out.length ? "alert" : null }]));
-      if (out.length) el.appendChild(h("div", { class: "chips", dir: "rtl" }, out.map((n) => h("span", { class: "chip warn" }, auto(n)))));
+      if (out.length) el.appendChild(h("div", { class: "chips", dir: dirFor(out[0], "ltr") }, out.map((n) => h("span", { class: "chip warn" }, auto(n)))));
       if (cfg.params.stock !== "no" && inStock.length) el.appendChild(list(inStock.map((i) => row(i.name, i.category, num(i.quantity) + " " + (i.unit || ""), { rightCls: "num" }))));
     },
   },
@@ -669,8 +843,8 @@ export const CATALOG = {
       el.appendChild(h("div", { class: "hero-line" }, h("span", { class: "hero-num", text: d.voted + "/" + d.members }), h("span", { class: "hero-cap", text: "voted · " + d.status })));
       el.appendChild(meter(d.members ? d.voted / d.members : 0));
       (d.ballots || []).forEach((b) => {
-        el.appendChild(h("div", { class: "ballot-title" }, auto(b.meal), b.winner ? badge(b.winner, "good", "check") : null));
-        el.appendChild(bars((b.options || []).map((o) => ({ label: o.dish, value: o.votes, highlight: b.winner === o.dish })), (v) => String(v), { cls: "rtl" }));
+        el.appendChild(h("div", { class: "ballot-title", dir: dirFor(b.meal, "ltr") }, auto(b.meal), b.winner ? badge(b.winner, "good", "check") : null));
+        el.appendChild(bars((b.options || []).map((o) => ({ label: o.dish, value: o.votes, highlight: b.winner === o.dish })), (v) => String(v)));
       });
     },
   },
@@ -692,7 +866,7 @@ export const CATALOG = {
       const show = picked(cfg, def);
       if (show.indexOf("points") >= 0) {
         el.appendChild(h("div", { class: "section-title", text: "Points · " + (d.month || "") }));
-        el.appendChild((d.points || []).length ? bars(d.points.map((p, i) => ({ label: p.member, value: p.points, highlight: i === 0 })), (v) => String(v), { cls: "rtl" }) : empty("No points yet."));
+        el.appendChild((d.points || []).length ? bars(d.points.map((p, i) => ({ label: p.member, value: p.points, highlight: i === 0 })), (v) => String(v)) : empty("No points yet."));
       }
       if (show.indexOf("cooks") >= 0 && (d.cooks || []).length) {
         el.appendChild(h("div", { class: "section-title", text: "Cooks by rating" }));
@@ -728,7 +902,7 @@ export const CATALOG = {
     size: [1, 1],
     refresh: 3600,
     render(el, d) {
-      el.appendChild(h("div", { class: "chips", dir: "rtl" }, (d.members || []).map((m) => h("span", { class: "chip" + (m.role === "admin" ? " strong" : "") }, auto(m.name)))));
+      el.appendChild(h("div", { class: "chips", dir: dirFor((d.members || [])[0] && d.members[0].name, "ltr") }, (d.members || []).map((m) => h("span", { class: "chip" + (m.role === "admin" ? " strong" : "") }, auto(m.name)))));
     },
   },
 
@@ -852,6 +1026,10 @@ export function dataUrl(w) {
   const source = def.custom ? w.source : def.source;
   const endpoint = def.custom ? w.endpoint : def.endpoint;
   const q = [];
+  if (def.query) {
+    const extra = def.query(w);
+    Object.keys(extra).forEach((k) => q.push(encodeURIComponent(k) + "=" + encodeURIComponent(extra[k])));
+  }
   (def.params || []).forEach((p) => {
     if (p.local || def.custom) return;
     const v = w.params ? w.params[p.name] : undefined;
