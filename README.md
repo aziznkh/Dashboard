@@ -1,5 +1,7 @@
 # Dashboard
 
+**Live at https://homedash.otp1.app** (admin: https://homedash.otp1.app/admin)
+
 A wall dashboard for a smart TV or tablet over two read-only APIs, the **Organizer** (money, bills,
 messages) and **Family Meals** (meals, shopping, pantry, votes, scores). Open it once with a PIN,
 and it keeps showing and refreshing what you put on it.
@@ -79,8 +81,27 @@ Then:
 3. Run **Actions → Sync API keys to the dashboard**. It sends `ORGANIZER_API_KEY` and
    `MEALS_API_KEY` to `home`. Run it again whenever a key is rotated.
 
-For deploy-on-push, also add a `CLOUDFLARE_API_TOKEN` secret and a `CLOUDFLARE_ACCOUNT_ID`
-variable to the `api` environment. Without them, `deploy.yml` skips.
+## Pipeline
+
+`.github/workflows/deploy.yml` runs on every pull request and every push to `main`:
+
+1. **check**: a syntax check and a dry-run build. Runs on pull requests too.
+2. **deploy** (`main` only): `wrangler deploy` to Cloudflare, served at `homedash.otp1.app` as a
+   Custom Domain on the `otp1.app` zone.
+3. **smoke test**: the live site must answer on `/` and `/api/config`, and must refuse
+   `/api/session` without a PIN.
+
+It needs these on the repository's `api` environment:
+
+| Name | Kind | Value |
+|---|---|---|
+| `CLOUDFLARE_API_TOKEN` | secret | A token from the "Edit Cloudflare Workers" template, for this account and the `otp1.app` zone |
+| `CLOUDFLARE_ACCOUNT_ID` | variable | `f790e689d57166c421f2dbb3383e0b43` |
+| `BOOTSTRAP_TOKEN` | secret | The Worker's bootstrap token (used by the key-sync workflow) |
+| `DASHBOARD_URL` | variable | `https://homedash.otp1.app` |
+
+Durable Object migrations in `wrangler.jsonc` are applied by the deploy itself. Worker secrets
+are not touched by deploys.
 
 Changing `MASTER_KEY` makes the stored API keys unreadable; sync or re-enter them afterwards.
 Changing `SESSION_SECRET` signs every screen out.

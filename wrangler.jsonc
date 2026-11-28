@@ -9,6 +9,9 @@
   // Both upstream APIs are Workers on this same account; without this flag a Worker-to-Worker
   // fetch over a public URL is refused (error 1042).
   "compatibility_flags": ["global_fetch_strictly_public"],
+  // The public address. Cloudflare creates the DNS record and certificate for a Custom Domain;
+  // the otp1.app zone must be on this account. workers.dev stays on as a fallback address.
+  "routes": [{ "pattern": "homedash.otp1.app", "custom_domain": true }],
   "workers_dev": true,
   "assets": {
     "directory": "./public",
