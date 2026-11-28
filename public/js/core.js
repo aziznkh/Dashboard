@@ -264,7 +264,7 @@ export function intervalLabel(sec) {
   return Math.round(sec / 3600) + " h";
 }
 
-export const INTERVALS = [0, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+export const INTERVALS = [0, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];
 
 // --- toasts & modals --------------------------------------------------------------------------
 

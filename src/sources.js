@@ -27,15 +27,22 @@ export const SOURCES = {
       needs: [],
       upcoming: ["days"],
       feed: ["limit", "since_id"],
+      passcodes: ["limit", "since_id"],
       me: [],
     },
+    // Passcodes go stale in minutes, so they are cached only briefly.
+    cacheMsFor: { passcodes: 4000, feed: 5000 },
     check(endpoint, params, opts) {
-      if (endpoint === "messages" && params.get("kind") === "passcode" && !(opts && opts.showPasscodes)) return "Passcodes are hidden on this dashboard. A manager can show them in Settings.";
+      const hidden = !(opts && opts.showPasscodes);
+      if (hidden && (endpoint === "passcodes" || (endpoint === "messages" && params.get("kind") === "passcode")))
+        return "Passcodes are hidden on this dashboard. A manager can turn on Settings → Show one-time passcodes on screens.";
       return null;
     },
     sanitize(endpoint, body, opts) {
       if (!body || typeof body !== "object") return body;
       if (endpoint === "me" && body.data && body.data.account) delete body.data.account.email;
+      // Widgets need to know whether a missing code means "hidden here" or "the key has no otp scope".
+      if (endpoint === "feed" || endpoint === "messages" || endpoint === "passcodes") body.meta = Object.assign({}, body.meta, { passcodes_shown: Boolean(opts && opts.showPasscodes) });
       // The tenant chose to show passcodes on its screens (Settings, manager only).
       if (opts && opts.showPasscodes) return body;
       if (endpoint === "messages" && Array.isArray(body.data)) {

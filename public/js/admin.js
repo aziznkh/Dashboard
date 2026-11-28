@@ -80,6 +80,20 @@ async function draw(root, o) {
         { class: "admin-actions" },
         button("Reset PIN", () => confirm("Reset the PIN of " + t.id + "? All its screens sign out.") && act(t.id, { resetPin: true }, "Reset PIN"), "small"),
         button("Reset manager code", () => confirm("Reset the manager code of " + t.id + "?") && act(t.id, { resetManagerCode: true }, "Reset manager code"), "small"),
+        button("Check keys", async () => {
+          try {
+            const k = await api("/api/admin/tenants/" + t.id + "/keys");
+            const lines = {};
+            lines["Passcodes on screens"] = k.show_passcodes ? "shown" : "hidden (Settings switch off)";
+            if (k.organizer) lines["Organizer key"] = !k.organizer.connected ? "not connected" : k.organizer.ok ? (k.organizer.key_name || "ok") + " · scopes: " + (k.organizer.scopes || []).join(", ") + (k.organizer.passcodes_allowed ? " · passcodes allowed" : " · NO passcodes (needs “include passcodes”)") : "rejected: " + (k.organizer.error || k.organizer.status);
+            if (k.meals) lines["Family meals key"] = !k.meals.connected ? "not connected" : k.meals.ok ? "ok" : "rejected: " + (k.meals.error || k.meals.status);
+            const m = modal("Keys · " + t.id);
+            Object.keys(lines).forEach((name) => m.body.appendChild(h("div", { class: "secret-row" }, h("span", { class: "muted", text: name }), h("span", { text: lines[name] }))));
+            m.foot.appendChild(button("Close", () => m.close(), "primary"));
+          } catch (e) {
+            toast(e.message, "warn");
+          }
+        }, "small"),
         button("Sign out screens", () => act(t.id, { signOutAll: true }, "Sign out screens"), "small"),
         o.locks.some((l) => l.key.indexOf("pin:" + t.id) === 0) ? button("Clear lock-outs", () => act(t.id, { clearLocks: true }, "Clear lock-outs"), "small") : null,
         t.is_owner ? null : button(t.status === "active" ? "Disable" : "Enable", () => act(t.id, { status: t.status === "active" ? "disabled" : "active" }, t.status === "active" ? "Disable" : "Enable"), "small"),

@@ -74,7 +74,7 @@ export class Store extends DurableObject {
 
   listTenants() {
     return this.sql.exec(
-      `SELECT t.id, t.name, t.status, t.is_owner, t.created_at, t.last_seen_at, t.requests, t.key_hints,
+      `SELECT t.id, t.name, t.status, t.is_owner, t.created_at, t.last_seen_at, t.requests, t.key_hints, t.show_passcodes,
               (SELECT COUNT(*) FROM boards b WHERE b.tenant_id = t.id) AS boards
        FROM tenants t ORDER BY t.is_owner DESC, t.created_at ASC`
     ).toArray();

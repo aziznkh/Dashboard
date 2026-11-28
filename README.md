@@ -41,6 +41,17 @@ showing and refreshing what you put on it.
   - the balance, and where it comes from;
   - this month's money in and out with the last movement, or, for a wallet, money put in,
     returns, invested and taken out.
+- **Passcodes (OTP)** for a shared family screen. It shows:
+  - the latest one-time passcode in very large type, grouped for reading across a room
+    (`639 204`);
+  - its sender and how long ago it arrived;
+  - the full message with the code highlighted.
+
+  The card pulses when a new code arrives and refreshes every 15 seconds. A code leaves the big
+  display after a time you choose (10 minutes by default), and a few earlier codes are listed
+  underneath. It can be limited to certain senders. It needs **Settings → Show one-time passcodes
+  on screens**, and an Organizer key created with "include passcodes". The admin console's
+  **Check keys** says whether the key has that.
 - **Live feed with a filter.** It can show only messages containing words you choose (e.g.
   `OTP`, a sender, a shop), only one kind (passcodes, payments, bills…), or both. It can also show
   each message's text under its sender.

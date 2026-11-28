@@ -66,7 +66,12 @@ const ORG = {
     { id: 910, at: at(60), type: "passcode", sender: "Absher", code: "7731", text: "Your Absher verification code is 7731" },
     { id: 912, at: at(14), type: "transaction", sender: "AlRajhi", amount: { value: 86.5, currency: "SAR", direction: "out" }, place: "Starbucks", text: "شراء عبر نقاط البيع 86.50 ريال" },
     { id: 913, at: at(12), type: "passcode", sender: "Nafath", code: "55", text: "Nafath: choose number 55 in the app" },
-    { id: 914, at: at(5), type: "bill", sender: "STC", text: "فاتورتك بمبلغ 230 ريال مستحقة" } ] }),
+    { id: 914, at: at(5), type: "bill", sender: "STC", text: "فاتورتك بمبلغ 230 ريال مستحقة" },
+    { id: 915, at: at(1), type: "passcode", sender: "AlRajhi", code: "639204", text: "رمز التحقق 639204 لعملية شراء بقيمة 249.00 ريال من NOON. لا تشارك الرمز مع أحد." } ] }),
+};
+ORG.passcodes = () => {
+  const data = ORG.feed().data.filter((e) => e.type === "passcode").reverse().map((e) => ({ id: e.id, at: e.at, sender: e.sender, code: e.code, text: e.text, amount: null }));
+  return { data, meta: { count: data.length, codes_included: true, latest_id: data.length ? data[0].id : null } };
 };
 ORG.accounts = () => {
   const data = [];

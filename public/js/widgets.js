@@ -115,6 +115,31 @@ const FEED_ALIASES = {
   security: "security alert",
 };
 
+const LAST_CODE = {};
+
+/** "482913" → "482 913", "12345678" → "1234 5678": easier to read from across a room. */
+function groupDigits(code) {
+  const c = String(code || "");
+  if (!/^\d+$/.test(c)) return c;
+  if (c.length === 6) return c.slice(0, 3) + " " + c.slice(3);
+  if (c.length === 8) return c.slice(0, 4) + " " + c.slice(4);
+  return c;
+}
+
+/** The message with its code marked, built from text nodes (never HTML). */
+function highlightCode(text, code) {
+  const box = h("div", { class: "otp-text", dir: dirFor(text, "ltr") });
+  const i = code ? String(text).indexOf(code) : -1;
+  if (i < 0) {
+    box.textContent = text;
+    return box;
+  }
+  box.appendChild(document.createTextNode(text.slice(0, i)));
+  box.appendChild(h("mark", { class: "otp-mark", text: code }));
+  box.appendChild(document.createTextNode(text.slice(i + code.length)));
+  return box;
+}
+
 /** Lower-case, without Arabic diacritics and with one form of alef / yaa / taa marbuta. */
 function norm(text) {
   return String(text || "")
@@ -584,6 +609,76 @@ export const CATALOG = {
       el.appendChild(list(items.map((m) => row(m.text || m.task || "", [m.sender, ago(m.at), m.category_name].filter(Boolean).join(" · "), m.deadline ? badge(dayLabel(m.deadline).rel, "warning", "clock") : null, { cls: "wrap" }))));
     },
   },
+  "org.passcodes": {
+    group: "Organizer",
+    source: "organizer",
+    endpoint: "passcodes",
+    title: "Passcodes (OTP)",
+    description: "The latest one-time passcode in big type, with its message and the code highlighted, for a shared family screen. Needs Settings → Show one-time passcodes on screens.",
+    size: [2, 1],
+    refresh: 15,
+    params: [
+      { name: "filter", label: "Only from (optional)", type: "text", default: "", local: true, hint: "Senders or words, separated by commas, e.g. AlRajhi, mada. Empty shows every passcode." },
+      {
+        name: "fresh",
+        label: "Show a code big for",
+        type: "select",
+        local: true,
+        options: [{ value: 5, label: "5 minutes" }, { value: 10, label: "10 minutes" }, { value: 15, label: "15 minutes" }, { value: 30, label: "30 minutes" }, { value: 60, label: "1 hour" }],
+        default: 10,
+      },
+      { name: "history", label: "Earlier codes listed under it", type: "number", min: 0, max: 10, default: 3, local: true },
+    ],
+    query() {
+      return { limit: 30 };
+    },
+    render(el, res, cfg) {
+      const p = cfg.params || {};
+      const meta = res.meta || {};
+      const words = String(p.filter || "").split(/[,،]/).map(norm).filter(Boolean);
+      let items = (res.data || []).slice();
+      if (words.length) items = items.filter((x) => words.some((w) => norm([x.sender, x.text].join(" ")).indexOf(w) >= 0));
+      if (meta.codes_included === false) {
+        el.appendChild(
+          h("div", { class: "card-error" }, icon("alert"), h("span", { text: "The Organizer key this dashboard uses doesn't include passcodes. In the Organizer, create an API key with “include passcodes” and put it in this dashboard's Settings." }))
+        );
+      }
+      const freshMs = (Number(p.fresh) || 10) * 60000;
+      const latest = items[0];
+      const age = latest ? Date.now() - parseTime(latest.at) : Infinity;
+      if (latest && age <= freshMs) {
+        // A new code since the last refresh: make the card pulse so it is noticed across the room.
+        const card = el.closest ? el.closest(".card") : null;
+        const seen = LAST_CODE[cfg.id];
+        LAST_CODE[cfg.id] = latest.id;
+        if (card && seen !== undefined && seen !== latest.id) {
+          card.classList.remove("otp-new");
+          void card.offsetWidth;
+          card.classList.add("otp-new");
+        }
+        const big = h(
+          "div",
+          { class: "otp-latest" + (age > freshMs * 0.7 ? " ageing" : "") },
+          h("div", { class: "otp-head" }, h("span", { class: "otp-sender", dir: dirFor(latest.sender, "ltr"), text: latest.sender || "—" }), h("span", { class: "otp-age", text: ago(latest.at) })),
+          latest.code ? h("div", { class: "otp-code", "aria-label": "Passcode " + latest.code.split("").join(" "), text: groupDigits(latest.code) }) : h("div", { class: "otp-code none", text: meta.codes_included === false ? "Hidden" : "No code found" }),
+          latest.text ? highlightCode(latest.text, latest.code) : null,
+          latest.amount && latest.amount.value ? h("div", { class: "otp-amount", text: "For " + money(latest.amount.value, latest.amount.currency) }) : null
+        );
+        el.appendChild(big);
+      } else {
+        LAST_CODE[cfg.id] = latest ? latest.id : null;
+        el.appendChild(
+          h("div", { class: "otp-idle" }, icon("lock", "otp-idle-icon"), h("div", { text: "No new passcode" }), latest ? h("div", { class: "muted", text: "Last one " + ago(latest.at) + " from " + (latest.sender || "—") }) : null)
+        );
+      }
+      const more = Number(p.history) || 0;
+      const earlier = items.slice(latest && age <= freshMs ? 1 : 0, (latest && age <= freshMs ? 1 : 0) + more).filter((x) => Date.now() - parseTime(x.at) < 86400000);
+      if (more && earlier.length) {
+        el.appendChild(h("div", { class: "section-title", text: "Earlier" }));
+        el.appendChild(list(earlier.map((x) => row(x.sender || "—", ago(x.at), x.code ? h("span", { class: "code-chip", text: groupDigits(x.code) }) : null))));
+      }
+    },
+  },
   "org.feed": {
     group: "Organizer",
     source: "organizer",
@@ -647,11 +742,18 @@ export const CATALOG = {
           items.map((e) => {
             const right = e.amount ? dirAmount(e.amount.direction, e.amount.value, e.amount.currency) : e.code ? h("span", { class: "code-chip", text: e.code }) : null;
             const hidden = e.type === "passcode" && !e.text;
+            const shownHere = res.meta && res.meta.passcodes_shown;
             if (withText) {
               const r = row(e.sender || "—", [FEED_LABEL[e.type] || e.type, ago(e.at)].filter(Boolean).join(" · "), right, { cls: "msg" });
-              const body = hidden ? "Passcode text hidden. A manager can show passcodes in Settings." : e.text || e.place || "";
+              const body = hidden
+                ? shownHere
+                  ? "No code: the Organizer key doesn't include passcodes. Create one with “include passcodes” in the Organizer."
+                  : "Passcode text hidden. A manager can show passcodes in Settings."
+                : e.text || e.place || "";
               if (body) {
-                r.querySelector(".row-main").appendChild(h("div", { class: "row-text" + (hidden ? " muted" : ""), dir: dirFor(body, "ltr"), text: body }));
+                const textEl = !hidden && e.code ? highlightCode(body, e.code) : h("div", { class: "row-text" + (hidden ? " muted" : ""), dir: dirFor(body, "ltr"), text: body });
+                textEl.classList.add("row-text");
+                r.querySelector(".row-main").appendChild(textEl);
                 // An Arabic message reads right to left as a whole row: sender on the right.
                 if (!hidden) r.setAttribute("dir", dirFor(body, r.getAttribute("dir") || "ltr"));
               }

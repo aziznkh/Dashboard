@@ -472,3 +472,26 @@ body.editing .card-tools { margin-left: auto; }
 .pin-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.8rem; color: var(--text-2); margin: 0.2rem 0 0; }
 .tenant-code { font-family: ui-monospace, Consolas, monospace; font-size: 0.75rem; color: var(--text-2); text-decoration: none; border: 1px solid var(--border); border-radius: 1rem; padding: 0.05rem 0.5rem; }
 .tenant-code:hover { color: var(--text); }
+
+/* ---------------------------------------------------------------- passcodes (OTP) */
+.otp-latest { display: flex; flex-direction: column; }
+.otp-head { display: flex; align-items: baseline; justify-content: space-between; }
+.otp-sender { font-size: 1.15rem; font-weight: 600; }
+.otp-age { color: var(--text-2); font-size: 0.85rem; white-space: nowrap; margin-left: 0.6rem; }
+.otp-code {
+  align-self: flex-start; margin: 0.35rem 0 0.45rem; padding: 0.15rem 0.7rem;
+  font-family: ui-monospace, Consolas, "Courier New", monospace; font-size: 4.2rem; font-weight: 700; line-height: 1.1;
+  letter-spacing: 0.08em; font-variant-numeric: tabular-nums;
+  background: var(--surface-2); border-radius: 0.6rem; box-shadow: inset 4px 0 0 var(--accent);
+}
+.otp-code.none { font-size: 1.4rem; color: var(--text-2); letter-spacing: 0; box-shadow: none; }
+.otp-latest.ageing .otp-code { opacity: 0.55; }
+.otp-text { font-size: 0.95rem; line-height: 1.5; overflow-wrap: anywhere; }
+.otp-mark { background: var(--accent); color: #fff; font-weight: 700; padding: 0 0.25em; border-radius: 0.25em; }
+.otp-amount { color: var(--text-2); font-size: 0.85rem; margin-top: 0.3rem; }
+.otp-idle { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: var(--text-2); }
+.otp-idle > div:first-of-type { font-size: 1.1rem; color: var(--text); margin-top: 0.3rem; }
+.otp-idle-icon { width: 2rem; height: 2rem; }
+.card.otp-new { animation: otp-pulse 1.4s ease-in-out 5; }
+@keyframes otp-pulse { 0%, 100% { box-shadow: var(--shadow); } 50% { box-shadow: 0 0 0 4px var(--accent); } }
+.card-body[dir="rtl"] .otp-code, .otp-latest[dir="rtl"] .otp-code { align-self: flex-end; }

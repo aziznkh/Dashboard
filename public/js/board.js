@@ -211,7 +211,7 @@ class Runner {
     if (old) old.remove();
     const msg = e && e.message ? e.message : "Failed to load.";
     const actions = [];
-    if (e && (e.code === "not_connected" || e.code === "key_rejected")) actions.push(button("Open settings", () => this.board.openSettings(), "small"));
+    if (e && (e.code === "not_connected" || e.code === "key_rejected" || e.code === "not_allowed")) actions.push(button("Open settings", () => this.board.openSettings(), "small"));
     else actions.push(button("Retry", () => this.refresh(true), "small"));
     const box = h("div", { class: "card-error", role: "alert" }, icon("alert"), h("span", { text: msg }), actions);
     if (this.lastData) {

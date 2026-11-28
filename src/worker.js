@@ -241,7 +241,8 @@ async function proxy(env, tenant, source, endpoint, params) {
   // Keyless public data (weather) is the same for everyone, so it is cached across tenants.
   const cacheKey = (src.noKey ? "*" : tenant.id) + " " + url.toString();
   const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < (src.cacheMs || CACHE_MS)) return json(hit.body, 200, { "x-dashboard-cache": "hit" });
+  const ttl = (src.cacheMsFor && src.cacheMsFor[endpoint]) || src.cacheMs || CACHE_MS;
+  if (hit && Date.now() - hit.at < ttl) return json(hit.body, 200, { "x-dashboard-cache": "hit" });
 
   const headers = { accept: "application/json", "user-agent": "home-dashboard" };
   if (key) headers.authorization = `Bearer ${key}`;
@@ -527,6 +528,41 @@ async function handleAdmin(request, env, url, path, method, db) {
     const made = await db.createTenant(rec);
     if (!made.ok) return fail(409, "taken", "That address is taken.");
     return json({ ok: true, tenant: { id, name }, pin, managerCode }, 201);
+  }
+
+  // What each of a tenant's keys can do (never the keys themselves): answers whether the
+  // Organizer key carries the "otp" scope that passcodes need.
+  const km = path.match(/^\/api\/admin\/tenants\/([a-z0-9-]+)\/keys$/);
+  if (km && method === "GET") {
+    const t = await db.getTenant(km[1]);
+    if (!t) return fail(404, "no_tenant", "No such tenant.");
+    const keys = await tenantKeys(env, t);
+    const out = { show_passcodes: Boolean(t.show_passcodes) };
+    for (const name of Object.keys(SOURCES)) {
+      const src = SOURCES[name];
+      if (src.noKey) continue;
+      if (!keys[name]) {
+        out[name] = { connected: false };
+        continue;
+      }
+      const probe = name === "organizer" ? "me" : "members";
+      try {
+        const res = await fetch(upstreamUrl(env, name, probe, new URLSearchParams()), { headers: { authorization: "Bearer " + keys[name], accept: "application/json" } });
+        const body = await res.json().catch(() => null);
+        const info = { connected: true, status: res.status, ok: res.ok };
+        if (name === "organizer" && body && body.data && body.data.key) {
+          info.key_name = body.data.key.name;
+          info.scopes = body.data.key.scopes;
+          info.passcodes_allowed = (body.data.key.scopes || []).indexOf("otp") >= 0;
+          info.expires_at = body.data.key.expires_at;
+        }
+        if (!res.ok && body && body.error) info.error = body.error.message || body.error;
+        out[name] = info;
+      } catch (e) {
+        out[name] = { connected: true, ok: false, error: "unreachable" };
+      }
+    }
+    return json(out);
   }
 
   const m = path.match(/^\/api\/admin\/tenants\/([a-z0-9-]+)$/);
