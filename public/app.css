@@ -303,6 +303,18 @@ table.week tr.today th { color: var(--text); box-shadow: inset -3px 0 0 var(--ac
 .clock-date { color: var(--text); margin-top: 0.5rem; font-size: 0.95rem; }
 .clock-hijri { color: var(--text-2); margin-top: 0.2rem; font-size: 0.9rem; }
 
+/* ---------------------------------------------------------------- weather */
+.weather { height: 100%; display: flex; flex-direction: column; justify-content: center; }
+.weather-main { display: flex; align-items: center; }
+.weather-icon { width: 2.6rem; height: 2.6rem; color: var(--text-2); margin-right: 0.6rem; stroke-width: 1.6; }
+.weather-temp { font-size: 3rem; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; }
+.weather-unit { font-size: 1rem; color: var(--text-2); align-self: flex-start; margin: 0.2rem 0 0 0.15rem; }
+.weather-desc { font-size: 1rem; margin-top: 0.4rem; }
+.weather-meta { display: flex; flex-wrap: wrap; font-size: 0.8rem; color: var(--text-2); margin-top: 0.25rem; }
+.weather-meta > span { display: inline-flex; align-items: center; margin-right: 0.8rem; }
+.weather-meta .icon { width: 0.95em; height: 0.95em; margin-right: 0.25rem; }
+.select-row + select { margin-top: 0.4rem; }
+
 /* ---------------------------------------------------------------- raw tree */
 .tree { list-style: none; margin: 0; padding-left: 0.9rem; font-size: 0.78rem; font-family: ui-monospace, Consolas, monospace; }
 .card-body > .tree { padding-left: 0; }

@@ -27,7 +27,10 @@
     // The tenant shown at "/" for a device that hasn't signed in anywhere yet.
     "DEFAULT_TENANT": "home",
     "ORGANIZER_BASE": "https://organizer.otp1.app",
-    "MEALS_BASE": "https://meal-planner-api.aziz-web-managment-account.workers.dev"
+    "MEALS_BASE": "https://meal-planner-api.aziz-web-managment-account.workers.dev",
+    // Weather (Open-Meteo, no key needed).
+    "WEATHER_BASE": "https://api.open-meteo.com/v1/forecast",
+    "GEOCODE_BASE": "https://geocoding-api.open-meteo.com/v1/search"
   },
   "observability": { "enabled": true }
 }

@@ -179,7 +179,7 @@ async function sealKeys(env, keys) {
 function mergeKeys(current, given) {
   const next = { ...current };
   for (const [name, value] of Object.entries(given || {})) {
-    if (!SOURCES[name]) return { error: `Unknown source: ${name}` };
+    if (!SOURCES[name] || SOURCES[name].noKey) return { error: `Unknown source: ${name}` };
     if (value === null || value === "") {
       delete next[name];
       continue;
@@ -205,7 +205,7 @@ function tenantView(t) {
     hints = JSON.parse(t.key_hints || "{}");
   } catch {}
   const sources = {};
-  for (const [name, s] of Object.entries(SOURCES)) sources[name] = { label: s.label, connected: Boolean(hints[name]), hint: hints[name] || null };
+  for (const [name, s] of Object.entries(SOURCES)) if (!s.noKey) sources[name] = { label: s.label, connected: Boolean(hints[name]), hint: hints[name] || null };
   return { id: t.id, name: t.name, sources };
 }
 
@@ -224,23 +224,29 @@ async function proxy(env, tenant, source, endpoint, params) {
   const refused = src.check(endpoint, params);
   if (refused) return fail(403, "not_allowed", refused);
 
-  if (env.MOCK === "1") {
+  if (env.MOCK === "1" && !src.noKey) {
     const out = mockAnswer(source, endpoint);
     return out ? json(src.sanitize(endpoint, out)) : fail(404, "not_found", "No mock for that endpoint.");
   }
 
-  const keys = await tenantKeys(env, tenant);
-  const key = keys[source];
-  if (!key) return fail(409, "not_connected", `${src.label} isn't connected for this dashboard. Add its API key in Settings.`);
+  let key = null;
+  if (!src.noKey) {
+    key = (await tenantKeys(env, tenant))[source];
+    if (!key) return fail(409, "not_connected", `${src.label} isn't connected for this dashboard. Add its API key in Settings.`);
+  }
 
   const url = upstreamUrl(env, source, endpoint, params);
-  const cacheKey = tenant.id + " " + url.toString();
+  if (url.error) return fail(400, "bad_parameter", url.error);
+  // Keyless public data (weather) is the same for everyone, so it is cached across tenants.
+  const cacheKey = (src.noKey ? "*" : tenant.id) + " " + url.toString();
   const hit = cache.get(cacheKey);
-  if (hit && Date.now() - hit.at < CACHE_MS) return json(hit.body, 200, { "x-dashboard-cache": "hit" });
+  if (hit && Date.now() - hit.at < (src.cacheMs || CACHE_MS)) return json(hit.body, 200, { "x-dashboard-cache": "hit" });
 
+  const headers = { accept: "application/json", "user-agent": "home-dashboard" };
+  if (key) headers.authorization = `Bearer ${key}`;
   let res;
   try {
-    res = await fetch(url, { headers: { authorization: `Bearer ${key}`, accept: "application/json", "user-agent": "home-dashboard" } });
+    res = await fetch(url, { headers });
   } catch {
     return fail(502, "upstream_unreachable", `${src.label} could not be reached.`);
   }
@@ -272,7 +278,7 @@ async function handle(request, env, ctx) {
 
   // Public: what the start page needs.
   if (path === "/api/config" && method === "GET") {
-    return json({ defaultTenant: env.DEFAULT_TENANT || "home", signup: (await db.getSetting("signup", "open")) === "open", sources: Object.fromEntries(Object.entries(SOURCES).map(([k, s]) => [k, { label: s.label, keyHint: s.keyHint, endpoints: Object.keys(s.endpoints) }])) });
+    return json({ defaultTenant: env.DEFAULT_TENANT || "home", signup: (await db.getSetting("signup", "open")) === "open", sources: Object.fromEntries(Object.entries(SOURCES).filter(([, s]) => !s.noKey).map(([k, s]) => [k, { label: s.label, keyHint: s.keyHint, endpoints: Object.keys(s.endpoints) }])) });
   }
 
   // Bootstrap from CI: set a tenant's API keys (and optionally its name).
@@ -458,7 +464,7 @@ async function handle(request, env, ctx) {
     if (!manager) return fail(403, "manager_only", "Unlock with the manager code first.");
     const b = await body(request);
     const source = b && b.source;
-    if (!SOURCES[source]) return fail(400, "bad_request", "Send {source}.");
+    if (!SOURCES[source] || SOURCES[source].noKey) return fail(400, "bad_request", "Send {source}.");
     const probe = source === "organizer" ? "me" : "members";
     const res = await proxy(env, tenant, source, probe, new URLSearchParams());
     if (res.ok) return json({ ok: true, message: `${SOURCES[source].label} is connected and answering.` });

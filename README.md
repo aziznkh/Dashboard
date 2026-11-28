@@ -3,13 +3,21 @@
 **Live at https://homedash.otp1.app** (admin: https://homedash.otp1.app/admin)
 
 A wall dashboard for a smart TV or tablet over two read-only APIs, the **Organizer** (money, bills,
-messages) and **Family Meals** (meals, shopping, pantry, votes, scores). Open it once with a PIN,
-and it keeps showing and refreshing what you put on it.
+messages) and **Family Meals** (meals, shopping, pantry, votes, scores), plus live weather from
+[Open-Meteo](https://open-meteo.com), which needs no key. Open it once with a PIN, and it keeps
+showing and refreshing what you put on it.
 
 - **PIN only on screens.** A TV or tablet enters the PIN once and stays signed in. Changing the PIN
   signs every screen out.
-- **Pick what you see.** Add widgets from a catalog of 25 (each API endpoint, a clock, a single
-  value from any field, one account's balance picked from a list, raw data), size them, order them, and choose which figures a widget shows.
+- **Pick what you see.** Add widgets from a catalog of 26 and size, order and configure them:
+  - one per API endpoint;
+  - a clock;
+  - weather for a city you search and pick;
+  - one account's balance, picked from a list;
+  - a single value from any field;
+  - raw data.
+
+  Summary widgets also let you choose which figures they show.
 - **Each widget is controlled separately.** Every widget has its own refresh interval
   (15 s – 1 h, or manual), plus refresh-now and pause/resume buttons and a countdown line. It
   marks itself amber when its data is stale and shows its last good data, dimmed, if a refresh

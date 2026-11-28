@@ -125,6 +125,53 @@ export const CATALOG = {
     },
   },
 
+  weather: {
+    group: "General",
+    source: "weather",
+    endpoint: "current",
+    title: "Weather",
+    description: "Weather and temperature right now in a city you pick, with today's high and low. Data from Open-Meteo, no key needed.",
+    size: [1, 1],
+    refresh: 900,
+    configure: true,
+    titleParam: "cityName",
+    params: [
+      { name: "city", label: "City", type: "city", local: true },
+      { name: "latitude", type: "hidden", default: "24.6877" },
+      { name: "longitude", type: "hidden", default: "46.7219" },
+      { name: "units", label: "Units", type: "select", options: [{ value: "metric", label: "°C, km/h" }, { value: "imperial", label: "°F, mph" }], default: "metric" },
+    ],
+    defaults: { cityName: "Riyadh, SA" },
+    render(el, d) {
+      const c = d.current;
+      if (!c) return el.appendChild(empty("No weather for this place."));
+      const units = d.current_units || {};
+      const day = d.daily || {};
+      const w = weatherInfo(c.weather_code, c.is_day);
+      const deg = (v) => (v === null || v === undefined ? "—" : Math.round(v) + "°");
+      const first = (a) => (Array.isArray(a) && a.length ? a[0] : null);
+      const rain = first(day.precipitation_probability_max);
+      const asOf = c.time ? String(c.time).slice(11, 16) : "";
+      el.appendChild(
+        h(
+          "div",
+          { class: "weather" },
+          h("div", { class: "weather-main" }, icon(w.icon, "weather-icon"), h("span", { class: "weather-temp", text: deg(c.temperature_2m) }), h("span", { class: "weather-unit", text: (units.temperature_2m || "°C").replace("°", "") })),
+          h("div", { class: "weather-desc", text: w.label }),
+          h("div", { class: "weather-meta", text: "Feels " + deg(c.apparent_temperature) + " · H " + deg(first(day.temperature_2m_max)) + " · L " + deg(first(day.temperature_2m_min)) }),
+          h(
+            "div",
+            { class: "weather-meta" },
+            h("span", { title: "Humidity" }, icon("drop"), (c.relative_humidity_2m === undefined ? "—" : c.relative_humidity_2m) + "%"),
+            h("span", { title: "Wind" }, icon("wind"), (c.wind_speed_10m === undefined ? "—" : Math.round(c.wind_speed_10m)) + " " + String(units.wind_speed_10m || "km/h").replace("mp/h", "mph")),
+            rain !== null ? h("span", { title: "Chance of rain today" }, icon("rain"), rain + "%") : null
+          ),
+          h("div", { class: "foot-note", text: (asOf ? "As of " + asOf + " local · " : "") + "Open-Meteo" })
+        )
+      );
+    },
+  },
+
   // ---------------------------------------------------------------- organizer
   "org.summary": {
     group: "Organizer",
@@ -717,6 +764,29 @@ export const CATALOG = {
   },
 };
 
+/** WMO weather code (as Open-Meteo reports it) → words and an icon. */
+function weatherInfo(code, isDay) {
+  const n = Number(code);
+  const clear = isDay === 0 ? "moon" : "sun";
+  if (n === 0) return { label: "Clear sky", icon: clear };
+  if (n === 1) return { label: "Mainly clear", icon: clear };
+  if (n === 2) return { label: "Partly cloudy", icon: isDay === 0 ? "cloud" : "partly" };
+  if (n === 3) return { label: "Overcast", icon: "cloud" };
+  if (n === 45 || n === 48) return { label: "Fog", icon: "fog" };
+  if (n >= 51 && n <= 55) return { label: "Drizzle", icon: "rain" };
+  if (n === 56 || n === 57) return { label: "Freezing drizzle", icon: "rain" };
+  if (n === 61) return { label: "Light rain", icon: "rain" };
+  if (n === 63) return { label: "Rain", icon: "rain" };
+  if (n === 65) return { label: "Heavy rain", icon: "rain" };
+  if (n === 66 || n === 67) return { label: "Freezing rain", icon: "rain" };
+  if (n >= 71 && n <= 77) return { label: n === 77 ? "Snow grains" : "Snow", icon: "snow" };
+  if (n >= 80 && n <= 82) return { label: n === 82 ? "Violent showers" : "Rain showers", icon: "rain" };
+  if (n === 85 || n === 86) return { label: "Snow showers", icon: "snow" };
+  if (n === 95) return { label: "Thunderstorm", icon: "storm" };
+  if (n === 96 || n === 99) return { label: "Thunderstorm with hail", icon: "storm" };
+  return { label: "—", icon: "cloud" };
+}
+
 function tree(v, depth) {
   if (v === null || typeof v !== "object") return h("span", { class: "tree-val", dir: "auto", text: v === null ? "null" : String(v) });
   const keys = Object.keys(v);
@@ -765,6 +835,7 @@ export function newWidget(type, extra, seq) {
     refresh: def.refresh,
     params,
   };
+  if (def.defaults) Object.assign(params, def.defaults);
   if (def.fields) w.fields = def.fields.filter((f) => f.default !== false).map((f) => f.key);
   if (def.custom) {
     w.source = (extra && extra.source) || "organizer";

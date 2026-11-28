@@ -76,9 +76,65 @@ export const SOURCES = {
   },
 };
 
+// Weather from Open-Meteo (https://open-meteo.com): open source, no API key, free for
+// non-commercial use. Data is CC BY 4.0, so widgets credit it. Shared by every tenant.
+const WEATHER_CURRENT = "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m,is_day";
+const WEATHER_DAILY = "temperature_2m_max,temperature_2m_min,precipitation_probability_max,sunrise,sunset";
+
+SOURCES.weather = {
+  label: "Weather",
+  noKey: true,
+  cacheMs: 5 * 60000,
+  endpoints: { current: ["latitude", "longitude", "units"], search: ["name"] },
+  check() {
+    return null;
+  },
+  /** The Open-Meteo URL for an endpoint, or {error}. */
+  build(env, endpoint, params) {
+    if (endpoint === "search") {
+      const name = String(params.get("name") || "").trim();
+      if (name.length < 2 || name.length > 60) return { error: "Type at least two letters of the city." };
+      const url = new URL(env.GEOCODE_BASE || "https://geocoding-api.open-meteo.com/v1/search");
+      url.searchParams.set("name", name);
+      url.searchParams.set("count", "10");
+      url.searchParams.set("language", "en");
+      url.searchParams.set("format", "json");
+      return url;
+    }
+    const lat = Number(params.get("latitude"));
+    const lon = Number(params.get("longitude"));
+    if (params.get("latitude") === null || !isFinite(lat) || lat < -90 || lat > 90) return { error: "Pick a city in the widget's settings." };
+    if (params.get("longitude") === null || !isFinite(lon) || lon < -180 || lon > 180) return { error: "Pick a city in the widget's settings." };
+    const url = new URL(env.WEATHER_BASE || "https://api.open-meteo.com/v1/forecast");
+    url.searchParams.set("latitude", lat.toFixed(4));
+    url.searchParams.set("longitude", lon.toFixed(4));
+    url.searchParams.set("current", WEATHER_CURRENT);
+    url.searchParams.set("daily", WEATHER_DAILY);
+    url.searchParams.set("timezone", "auto");
+    url.searchParams.set("forecast_days", "1");
+    if (params.get("units") === "imperial") {
+      url.searchParams.set("temperature_unit", "fahrenheit");
+      url.searchParams.set("wind_speed_unit", "mph");
+    }
+    return url;
+  },
+  sanitize(endpoint, body) {
+    if (endpoint === "search") {
+      return {
+        data: ((body && body.results) || []).map((r) => ({
+          id: r.id, name: r.name, admin1: r.admin1 || null, country: r.country || null, country_code: r.country_code || null,
+          latitude: r.latitude, longitude: r.longitude, timezone: r.timezone || null,
+        })),
+      };
+    }
+    return body;
+  },
+};
+
 /** Build the upstream URL, keeping only allowed parameters. */
 export function upstreamUrl(env, source, endpoint, params) {
   const src = SOURCES[source];
+  if (src.build) return src.build(env, endpoint, params);
   const allowed = src.endpoints[endpoint];
   const url = new URL(env[src.baseVar].replace(/\/+$/, "") + src.prefix + "/" + endpoint);
   for (const name of allowed) {

@@ -590,6 +590,13 @@ export class Board {
       def.params.forEach((p) => {
         const v = draft.params && draft.params[p.name] !== undefined ? draft.params[p.name] : p.default;
         let c;
+        if (p.type === "hidden") return;
+        if (p.type === "city") {
+          const picker = this.cityPicker(draft.params || {});
+          controls[p.name] = { p, city: picker };
+          grid.appendChild(field(p.label, picker.el, "Search, then choose the right one from the list."));
+          return;
+        }
         if (p.type === "remote") {
           c = this.remoteSelect(p, v);
           controls[p.name] = { p, c: c.select, names: c.names };
@@ -628,6 +635,11 @@ export class Board {
           w.params = w.params || {};
           Object.keys(controls).forEach((k) => {
             const x = controls[k];
+            if (x.city) {
+              const place = x.city.value();
+              if (place) Object.assign(w.params, place);
+              return;
+            }
             let v = x.c.value;
             if (x.p.type === "number") {
               v = Math.max(x.p.min || 1, Math.min(x.p.max || 999, parseInt(v, 10) || x.p.default));
@@ -648,6 +660,51 @@ export class Board {
         "primary"
       )
     );
+  }
+
+  /** City search for the weather widget: type a name, pick from the matches. */
+  cityPicker(params) {
+    const input = h("input", { type: "text", value: params.cityName || "", placeholder: "City, e.g. Riyadh", autocomplete: "off" });
+    const list = h("select", { "aria-label": "Matching places" });
+    const status = h("span", { class: "muted" });
+    let results = [];
+    let timer = null;
+    const label = (r) => [r.name, r.admin1, r.country].filter(Boolean).join(", ");
+    const search = async () => {
+      const q = input.value.trim();
+      if (q.length < 2) return;
+      status.textContent = "Searching…";
+      try {
+        const res = await api("/api/data/weather/search?name=" + encodeURIComponent(q));
+        results = res.data || [];
+        clear(list);
+        results.forEach((r, i) => list.appendChild(h("option", { value: String(i) }, label(r) + "  (" + r.latitude.toFixed(2) + ", " + r.longitude.toFixed(2) + ")")));
+        status.textContent = results.length ? results.length + " match" + (results.length === 1 ? "" : "es") + ". The first is chosen; change it if needed." : "No place found by that name.";
+      } catch (e) {
+        status.textContent = e.message;
+      }
+    };
+    input.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(search, 450);
+    });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        clearTimeout(timer);
+        search();
+      }
+    });
+    if (params.cityName) status.textContent = "Now: " + params.cityName + ". Search to change it.";
+    return {
+      el: h("div", null, h("div", { class: "select-row" }, input, button("Search", search, "small")), list, status),
+      /** The chosen place as widget params, or null to keep the current one. */
+      value() {
+        const r = results[Number(list.value)];
+        if (!r) return null;
+        return { latitude: String(r.latitude), longitude: String(r.longitude), cityName: r.name + (r.country_code ? ", " + r.country_code : "") };
+      },
+    };
   }
 
   /** A drop-down whose options come from live data (e.g. the Organizer's accounts). */
